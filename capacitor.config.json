@@ -1,0 +1,10 @@
+{
+  "appId": "com.typhorsyx.socialka",
+  "appName": "Socialka",
+  "webDir": "public",
+  "server": {
+    "url": "https://socialka.onrender.com",
+    "cleartext": false,
+    "allowNavigation": ["socialka.onrender.com"]
+  }
+}

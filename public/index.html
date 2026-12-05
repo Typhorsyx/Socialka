@@ -68,6 +68,11 @@
         <button id="leave-button" class="leave-button" type="button">Leave call</button>
       </div>
       <p id="background-status" class="background-status" aria-live="off">Background: Media Session off · keep-alive off</p>
+      <aside id="battery-hint" class="battery-hint" hidden>
+        <span>Allow background work to help keep calls active.</span>
+        <button id="allow-background-button" class="battery-action" type="button">Allow background work</button>
+        <button id="dismiss-battery-hint" class="battery-dismiss" type="button">Not now</button>
+      </aside>
       <p id="phone-call-hint" class="phone-call-hint" hidden></p>
       <button id="rejoin-button" class="rejoin-button" type="button" hidden>Rejoin</button>
       <button id="debug-toggle" class="debug-toggle" type="button" aria-expanded="false" aria-controls="debug-panel">Debug</button>

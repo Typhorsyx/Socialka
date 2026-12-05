@@ -41,9 +41,13 @@ The signaling server and browser exchange heartbeats and reconnect with backoff 
 
 During calls, Socialka requests a screen wake lock where the browser supports it and checks microphone health when the page returns to the foreground. **Audio settings** includes a playback buffer choice (Low latency, Balanced or Stable) on browsers that support receiver jitter-buffer targets. The Debug panel also reports inbound packet loss, jitter, buffering and concealment, plus outbound Opus settings and bitrate, to help diagnose audio dropouts.
 
+## Android app
+
+Android builds require Node.js 20 or newer and Android Studio with an Android SDK. From the project folder, run `npx cap sync android`, then run `cd android; .\gradlew assembleDebug` in PowerShell. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Transfer the APK to the phone, allow installs from that source when Android prompts, then open the APK to install it. The app loads its web client from the configured Render server URL, so web-only updates arrive without rebuilding; native code or permission changes require building and installing a new APK. Render's free service may be asleep, so the first connection can be delayed while it cold-starts.
+
 ## Background behavior
 
-In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and starts a separate silent keep-alive audio element from the Join action. The app logs page visibility and local microphone state and retries audio recovery when it returns to the foreground. Background calling remains subject to browser and operating-system limits: iOS suspends the microphone when the app is backgrounded or the screen locks, and Android PWA playback does not guarantee that the app stays active. A Capacitor foreground service is planned for stage 5.
+In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and starts a separate silent keep-alive audio element from the Join action. The app logs page visibility and local microphone state and retries audio recovery when it returns to the foreground. Background calling remains subject to browser and operating-system limits: iOS suspends the microphone when the app is backgrounded or the screen locks, and Android PWA playback does not guarantee that the app stays active. The Capacitor Android app adds a microphone foreground service; the web PWA still has no native foreground service.
 
 ## Notes
 

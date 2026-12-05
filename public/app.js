@@ -59,6 +59,9 @@ const statsLine = document.querySelector('#audio-stats');
 const dropoutStatsLine = document.querySelector('#dropout-stats');
 const phoneCallHint = document.querySelector('#phone-call-hint');
 const backgroundStatus = document.querySelector('#background-status');
+const batteryHint = document.querySelector('#battery-hint');
+const allowBackgroundButton = document.querySelector('#allow-background-button');
+const dismissBatteryHintButton = document.querySelector('#dismiss-battery-hint');
 const audioSettings = document.querySelector('#audio-settings');
 const settingsClose = document.querySelector('#settings-close');
 const microphoneSelect = document.querySelector('#microphone-select');
@@ -137,6 +140,8 @@ let wakeLockSentinel = null;
 let keepAliveAudio = null;
 let keepAliveObjectUrl = '';
 let mediaSessionActive = false;
+let nativeServiceStarted = false;
+let nativeServiceStarting = false;
 let audioContext = null;
 let speakingTimer = null;
 let audioLost = false;
@@ -153,6 +158,10 @@ const analysers = new Map();
 const peerRecoveryTimers = new Map();
 const peerLeftTimers = new Map();
 const iceRestartAttempts = new Set();
+
+function isNativeApp() {
+  return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+}
 
 try { displayNameInput.value = sanitizeClientName(localStorage.getItem('socialka-display-name') || ''); }
 catch { displayNameInput.value = ''; }
@@ -803,6 +812,86 @@ function logPc(message) {
   appendDebugLog('pc', message);
 }
 
+function nativeCallService() {
+  return window.Capacitor?.Plugins?.CallService || null;
+}
+
+async function startNativeCallService() {
+  if (!isNativeApp()) return;
+  if (nativeServiceStarted || nativeServiceStarting) return;
+  const plugin = nativeCallService();
+  if (!plugin?.start) {
+    logPc('native call service start failed error=plugin unavailable');
+    return;
+  }
+  nativeServiceStarting = true;
+  try {
+    const result = await plugin.start({ title: roomCode });
+    nativeServiceStarted = true;
+    logPc(`native call service start result=${JSON.stringify(result || {})}`);
+  } catch (error) {
+    nativeServiceStarted = false;
+    logPc(`native call service start error=${error?.message || 'unknown error'}`);
+  } finally { nativeServiceStarting = false; }
+}
+
+async function stopNativeCallService() {
+  if (!isNativeApp()) return;
+  const plugin = nativeCallService();
+  nativeServiceStarted = false;
+  if (!plugin?.stop) {
+    logPc('native call service stop failed error=plugin unavailable');
+    return;
+  }
+  try {
+    const result = await plugin.stop();
+    logPc(`native call service stop result=${JSON.stringify(result || {})}`);
+  } catch (error) {
+    logPc(`native call service stop error=${error?.message || 'unknown error'}`);
+  }
+}
+
+function batteryHintDismissed() {
+  try { return localStorage.getItem('socialka-battery-hint-dismissed') === 'true'; }
+  catch { return false; }
+}
+
+function dismissBatteryHint() {
+  try { localStorage.setItem('socialka-battery-hint-dismissed', 'true'); } catch { /* Storage is optional. */ }
+  batteryHint.hidden = true;
+}
+
+async function refreshBatteryHint() {
+  if (!isNativeApp() || batteryHintDismissed()) {
+    batteryHint.hidden = true;
+    return;
+  }
+  const plugin = nativeCallService();
+  if (!plugin?.isIgnoringBatteryOptimizations) {
+    logPc('battery optimization status unavailable error=plugin unavailable');
+    batteryHint.hidden = false;
+    return;
+  }
+  try {
+    const result = await plugin.isIgnoringBatteryOptimizations();
+    logPc(`ignoring battery optimizations=${Boolean(result?.value)}`);
+    batteryHint.hidden = Boolean(result?.value);
+    if (result?.value) dismissBatteryHint();
+  } catch (error) {
+    logPc(`battery optimization status error=${error?.message || 'unknown error'}`);
+    batteryHint.hidden = false;
+  }
+}
+
+async function openBatterySettings() {
+  const plugin = nativeCallService();
+  if (!plugin?.openBatterySettings) return;
+  try {
+    const result = await plugin.openBatterySettings();
+    logPc(`battery settings open result=${JSON.stringify(result || {})}`);
+  } catch (error) { logPc(`battery settings open error=${error?.message || 'unknown error'}`); }
+}
+
 async function copyDebugLog() {
   const text = debugLines.join('\n');
   try {
@@ -951,6 +1040,7 @@ function handlePageResume(source) {
   startKeepAliveAudio();
   void acquireWakeLock();
   void checkLocalTrackHealth(source);
+  void refreshBatteryHint();
   if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
     setServerStatus('Reconnecting');
     if (!reconnectTimer) scheduleReconnect();
@@ -1196,6 +1286,8 @@ async function makeOffer(peerId) {
 
 async function handleSignal(message) {
   if (message.type === 'joined') {
+    void startNativeCallService();
+    void refreshBatteryHint();
     const hadConnectedAudio = Array.from(peerConnections.values()).some((peer) => peer.connectionState === 'connected');
     const isReconnect = localPeerId !== null;
     localPeerId = message.peerId;
@@ -1440,6 +1532,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   clearInterval(dropoutStatsTimer);
   dropoutStatsTimer = null;
   void releaseWakeLock();
+  void stopNativeCallService();
   clearMediaSession();
   if (!preserveKeepAlive) stopKeepAliveAudio();
   if (notifyServer && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' });
@@ -1590,6 +1683,8 @@ joinForm.addEventListener('submit', async (event) => {
 });
 
 muteButton.addEventListener('click', toggleMicrophoneMute);
+allowBackgroundButton.addEventListener('click', () => { void openBatterySettings(); });
+dismissBatteryHintButton.addEventListener('click', dismissBatteryHint);
 
 displayNameInput.addEventListener('input', saveDisplayName);
 
@@ -1641,6 +1736,18 @@ document.addEventListener('resume', () => {
   logLifecycleState('resume');
   handlePageResume('resume');
 });
+logPc(`native app ${isNativeApp() ? 'yes' : 'no'}`);
+if (isNativeApp()) {
+  const plugin = nativeCallService();
+  if (plugin?.addListener) {
+    plugin.addListener('leaveRequested', () => {
+      logPc('native notification leave requested');
+      void finishCall();
+    }).then(() => {
+      logPc('native leave listener registered');
+    }).catch((error) => logPc(`native leave listener registration error=${error?.message || 'unknown error'}`));
+  } else logPc('native leave listener unavailable error=plugin unavailable');
+}
 setupPhoneCallHint();
 updateModeUI();
 updatePlaybackBufferUI();
