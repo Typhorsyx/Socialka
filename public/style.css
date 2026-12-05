@@ -11,8 +11,8 @@
 }
 
 * { box-sizing: border-box; }
-body { min-width: 320px; min-height: 100vh; margin: 0; background: radial-gradient(ellipse at 50% 28%, #202b37 0, #10131b 58%); }
-.app-shell { width: min(100% - 36px, 480px); min-height: 100vh; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+body { min-width: 320px; min-height: 100vh; min-height: 100dvh; margin: 0; background: radial-gradient(ellipse at 50% 28%, #202b37 0, #10131b 58%); }
+.app-shell { width: min(100%, 480px); min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); display: flex; flex-direction: column; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: -.03em; }
 .brand-mark { color: var(--accent); font-size: 27px; line-height: 1; transform: rotate(180deg); }
 .panel { width: 100%; margin: auto 0; padding: clamp(26px, 7vw, 42px); border: 1px solid #303845; border-radius: 22px; background: rgba(24, 29, 39, .92); box-shadow: 0 24px 80px #0003; }
@@ -22,7 +22,7 @@ h1 { margin: 0; font-size: clamp(32px, 8vw, 42px); letter-spacing: -.055em; line
 label { display: block; margin-bottom: 8px; color: #d9dce3; font-size: 13px; font-weight: 600; }
 input { width: 100%; min-height: 52px; padding: 0 15px; border: 1px solid #414957; border-radius: 11px; outline: none; background: #11151d; color: #fff; font: inherit; font-size: 16px; }
 input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #a9f0cb22; }
-button { min-height: 50px; border: 0; border-radius: 11px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+button { min-height: 50px; border: 0; border-radius: 11px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 button:disabled { cursor: wait; opacity: .65; }
 .primary-button { width: 100%; margin-top: 14px; background: var(--accent); color: #102019; }
@@ -42,4 +42,4 @@ audio { display: none; }
 footer { padding-top: 18px; color: #778092; text-align: center; font-size: 12px; }
 [hidden] { display: none !important; }
 
-@media (max-width: 380px) { .app-shell { width: min(100% - 24px, 480px); } .panel { border-radius: 17px; } }
+@media (max-width: 380px) { .panel { border-radius: 17px; } }

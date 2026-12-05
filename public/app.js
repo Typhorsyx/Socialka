@@ -206,3 +206,13 @@ muteButton.addEventListener('click', () => {
 });
 
 leaveButton.addEventListener('click', () => finishCall());
+
+window.addEventListener('load', () => {
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch((error) => console.warn('Service worker registration failed:', error));
+    }
+  } catch (error) {
+    console.warn('Service worker registration failed:', error);
+  }
+});

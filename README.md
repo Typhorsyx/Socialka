@@ -24,6 +24,11 @@ The health check is available at <http://localhost:3000/health> and returns `ok`
 
 Create a **Web Service** from this repository. Set the build command to `npm install`, the start command to `npm start`, and the health check path to `/health`.
 
+## Install on phone
+
+- Android Chrome: open the site and choose **Install app**.
+- iPhone Safari: open the site, tap **Share**, then **Add to Home Screen**.
+
 ## Notes
 
 - Rooms currently allow up to two participants.
