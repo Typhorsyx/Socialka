@@ -27,6 +27,7 @@ const AUDIO_MODES = {
 };
 // TURN servers can be added here when the deployment needs relay connectivity.
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
 
 const joinScreen = document.querySelector('#join-screen');
 const callScreen = document.querySelector('#call-screen');
@@ -55,6 +56,8 @@ const modeButtons = Array.from(document.querySelectorAll('[data-audio-mode]'));
 const modeHints = Array.from(document.querySelectorAll('[data-mode-hint]'));
 const modeError = document.querySelector('#mode-error');
 const statsLine = document.querySelector('#audio-stats');
+const dropoutStatsLine = document.querySelector('#dropout-stats');
+const phoneCallHint = document.querySelector('#phone-call-hint');
 const audioSettings = document.querySelector('#audio-settings');
 const settingsClose = document.querySelector('#settings-close');
 const microphoneSelect = document.querySelector('#microphone-select');
@@ -62,6 +65,8 @@ const speakerSelect = document.querySelector('#speaker-select');
 const deviceHint = document.querySelector('#device-hint');
 const speakerHint = document.querySelector('#speaker-hint');
 const settingsStatus = document.querySelector('#audio-settings-status');
+const playbackBufferPicker = document.querySelector('#playback-buffer-picker');
+const playbackBufferButtons = Array.from(document.querySelectorAll('[data-playback-buffer]'));
 const settingsOpenButtons = Array.from(document.querySelectorAll('[data-open-audio-settings]'));
 const settingsCloseTargets = Array.from(document.querySelectorAll('[data-close-audio-settings]'));
 
@@ -86,6 +91,13 @@ function readSavedDeviceId(key) {
   catch { return ''; }
 }
 
+function readPlaybackBuffer() {
+  try {
+    const saved = localStorage.getItem('socialka-playback-buffer');
+    return Object.prototype.hasOwnProperty.call(PLAYBACK_BUFFER_MS, saved) ? saved : 'low';
+  } catch { return 'low'; }
+}
+
 function readSavedMode() {
   try {
     const saved = localStorage.getItem('socialka-audio-mode');
@@ -99,6 +111,7 @@ let roomCode = '';
 let selectedMode = readSavedMode();
 let selectedMicrophoneId = readSavedDeviceId('socialka-microphone-id');
 let selectedSpeakerId = readSavedDeviceId('socialka-speaker-id');
+let selectedPlaybackBuffer = readPlaybackBuffer();
 let localDisplayName = '';
 let socket = null;
 let localStream = null;
@@ -113,10 +126,13 @@ let pongTimeoutTimer = null;
 let lastServerMessageAt = 0;
 let statsTimer = null;
 let diagnosticStatsTimer = null;
+let dropoutStatsTimer = null;
 let modeErrorTimer = null;
 let deviceMessageTimer = null;
 let microphonePermissionGranted = false;
 let recoveringMicrophone = false;
+let microphoneRecoveryPromise = null;
+let wakeLockSentinel = null;
 let audioContext = null;
 let speakingTimer = null;
 let audioLost = false;
@@ -125,6 +141,7 @@ const peerConnections = new Map();
 // Group calls can extend this per-peer connection map beyond the current two-person room.
 const pendingIceCandidates = new Map();
 const previousAudioStats = new Map();
+const previousDropoutStats = new Map();
 const remoteAudioByPeer = new Map();
 const participants = new Map();
 const participantCards = new Map();
@@ -411,18 +428,67 @@ async function captureAudio(mode, deviceId = selectedMicrophoneId, allowDefaultF
 }
 
 function watchMicrophoneTrack(track) {
-  track.addEventListener('ended', async () => {
-    if (localStream?.getAudioTracks()[0] !== track || manuallyLeaving || recoveringMicrophone) return;
-    recoveringMicrophone = true;
-    selectedMicrophoneId = '';
-    saveDeviceIds();
-    microphoneSelect.value = '';
-    const recovered = await changeMicrophone('', { showError: false });
-    showDeviceMessage(recovered
-      ? 'Microphone disconnected. Switched to the system default.'
-      : 'Microphone disconnected. Could not access the system default.');
-    recoveringMicrophone = false;
-  });
+  const check = (eventName) => {
+    if (localStream?.getAudioTracks()[0] !== track || manuallyLeaving) return;
+    logPc(`local microphone ${eventName} readyState=${track.readyState} muted=${track.muted}`);
+    void checkLocalTrackHealth(`track ${eventName}`, track);
+  };
+  track.addEventListener('ended', () => check('ended'));
+  track.addEventListener('mute', () => setTimeout(() => check('mute'), 250));
+  track.addEventListener('unmute', () => logPc('local microphone unmute'));
+}
+
+function logLocalTrackSettings(reason) {
+  const track = localStream?.getAudioTracks()[0];
+  if (!track) { logPc(`local track settings unavailable reason=${reason}`); return; }
+  let settings = {};
+  try { settings = track.getSettings(); } catch { /* Settings are diagnostic only. */ }
+  const fields = {
+    deviceId: settings.deviceId,
+    label: track.label,
+    channelCount: settings.channelCount,
+    sampleRate: settings.sampleRate,
+    echoCancellation: settings.echoCancellation,
+    noiseSuppression: settings.noiseSuppression,
+    autoGainControl: settings.autoGainControl,
+    latency: settings.latency
+  };
+  logPc(`local track settings reason=${reason} ${Object.entries(fields).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => `${key}=${key === 'label' ? JSON.stringify(value) : value}`).join(' ')}`);
+}
+
+async function recoverLocalMicrophone(reason) {
+  if (microphoneRecoveryPromise) return microphoneRecoveryPromise;
+  if (!localStream || manuallyLeaving) return false;
+  recoveringMicrophone = true;
+  microphoneRecoveryPromise = (async () => {
+    const oldTrack = localStream?.getAudioTracks()[0];
+    logPc(`local microphone recovery start reason=${reason} deviceId=${selectedMicrophoneId || 'default'}`);
+    try {
+      const capture = await captureAudio(selectedMode, selectedMicrophoneId, true);
+      await replaceLocalStream(capture.stream);
+      selectedMicrophoneId = capture.deviceId;
+      saveDeviceIds();
+      microphoneSelect.value = selectedMicrophoneId;
+      logLocalTrackSettings(`recovery: ${reason}`);
+      logPc(`local microphone recovery complete reason=${reason}`);
+      if (oldTrack && oldTrack.readyState !== 'ended') oldTrack.stop();
+      return true;
+    } catch (error) {
+      logPc(`local microphone recovery failed reason=${reason} error=${error?.message || 'unavailable'}`);
+      showDeviceMessage('Microphone recovery failed. Check microphone permission and device settings.');
+      return false;
+    }
+  })();
+  try { return await microphoneRecoveryPromise; }
+  finally { microphoneRecoveryPromise = null; recoveringMicrophone = false; }
+}
+
+async function checkLocalTrackHealth(reason, expectedTrack = null) {
+  const track = localStream?.getAudioTracks()[0];
+  if (expectedTrack && track !== expectedTrack) return;
+  const healthy = Boolean(track && track.readyState === 'live' && !track.muted);
+  logPc(`local microphone health reason=${reason} live=${Boolean(track && track.readyState === 'live')} systemMuted=${Boolean(track?.muted)}`);
+  if (!healthy) await recoverLocalMicrophone(reason);
 }
 
 async function replaceLocalStream(nextStream) {
@@ -475,6 +541,7 @@ function openAudioSettings(button) {
   audioSettings.hidden = false;
   settingsClose.focus();
   void refreshAudioDevices();
+  updatePlaybackBufferUI();
 }
 
 function closeAudioSettings() {
@@ -489,6 +556,7 @@ async function changeMicrophone(deviceId, { showError = true } = {}) {
     selectedMicrophoneId = capture.deviceId;
     saveDeviceIds();
     await refreshAudioDevices();
+    logLocalTrackSettings('microphone change');
     return true;
   } catch (error) {
     microphoneSelect.value = selectedMicrophoneId;
@@ -497,32 +565,42 @@ async function changeMicrophone(deviceId, { showError = true } = {}) {
   }
 }
 
-function mungeOpusSdp(sdp) {
-  // Set stereo and Opus quality fmtp values before the one initial offer/answer exchange.
+function mungeOpusSdp(sdp, mode = selectedMode) {
+  // Change only the requested Opus fmtp keys before local offer/answer setup.
   if (!sdp) return sdp;
   const lines = sdp.split('\r\n');
   const opus = lines.find((line) => /^a=rtpmap:\d+ opus\/48000(?:\/\d+)?$/i.test(line));
   if (!opus) return sdp;
   const payload = opus.match(/^a=rtpmap:(\d+)/i)[1];
   const fmtpIndex = lines.findIndex((line) => line.startsWith(`a=fmtp:${payload} `) || line === `a=fmtp:${payload}`);
-  const values = {
-    stereo: '1',
-    'sprop-stereo': '1',
-    maxaveragebitrate: '128000',
-    useinbandfec: '1',
-    usedtx: '0'
-  };
+  const values = { useinbandfec: '1', usedtx: '0' };
+  if (mode === 'highQuality') Object.assign(values, {
+    stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000'
+  });
   if (fmtpIndex < 0) {
     const opusIndex = lines.indexOf(opus);
     lines.splice(opusIndex + 1, 0, `a=fmtp:${payload} ${Object.entries(values).map(([key, value]) => `${key}=${value}`).join(';')}`);
   } else {
-    const params = new Map();
-    for (const part of lines[fmtpIndex].slice(`a=fmtp:${payload}`.length).replace(/^\s*/, '').split(';')) {
-      const [key, ...rest] = part.trim().split('=');
-      if (key) params.set(key.toLowerCase(), rest.join('=') || '');
+    const prefix = `a=fmtp:${payload}`;
+    const suffix = lines[fmtpIndex].slice(prefix.length);
+    const leading = suffix.match(/^\s*/)[0];
+    const params = suffix.slice(leading.length).split(';').filter((part) => part.trim());
+    const updates = { ...values };
+    if (mode !== 'highQuality') {
+      for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate']) updates[key] = null;
     }
-    for (const [key, value] of Object.entries(values)) params.set(key, value);
-    lines[fmtpIndex] = `a=fmtp:${payload} ${Array.from(params, ([key, value]) => `${key}=${value}`).join(';')}`;
+    const found = new Set();
+    const changed = params.flatMap((part) => {
+      const match = part.match(/^(\s*)([^=\s]+)(\s*=\s*)(.*)$/);
+      if (!match || !Object.prototype.hasOwnProperty.call(updates, match[2].toLowerCase())) return [part];
+      const key = match[2].toLowerCase();
+      found.add(key);
+      return updates[key] === null ? [] : [`${match[1]}${match[2]}${match[3]}${updates[key]}`];
+    });
+    for (const [key, value] of Object.entries(updates)) {
+      if (value !== null && !found.has(key)) changed.push(`${key}=${value}`);
+    }
+    lines[fmtpIndex] = `${prefix}${leading}${changed.join(';')}`;
   }
   return lines.join('\r\n');
 }
@@ -562,6 +640,7 @@ async function selectAudioMode(mode) {
     saveDeviceIds();
     updateModeUI();
     await Promise.all(Array.from(peerConnections.values(), (connection) => applyAudioBitrate(connection, mode)));
+    logLocalTrackSettings('mode change');
   } catch (error) {
     modeError.textContent = 'Could not switch audio mode. Keeping the current microphone.';
     clearTimeout(modeErrorTimer);
@@ -704,6 +783,57 @@ function schedulePeerRecovery(peerId, connection, state) {
   }, delay));
 }
 
+async function acquireWakeLock() {
+  if (!roomCode || manuallyLeaving) return;
+  if (!('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+    logPc('screen wake lock unsupported');
+    return;
+  }
+  try {
+    if (wakeLockSentinel && !wakeLockSentinel.released) return;
+    const sentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel = sentinel;
+    sentinel.addEventListener('release', () => {
+      if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      logPc('screen wake lock released');
+    }, { once: true });
+    logPc('screen wake lock acquired');
+  } catch (error) { logPc(`screen wake lock request failed error=${error?.message || 'unavailable'}`); }
+}
+
+async function releaseWakeLock() {
+  const sentinel = wakeLockSentinel;
+  wakeLockSentinel = null;
+  if (!sentinel) return;
+  try { await sentinel.release(); logPc('screen wake lock release requested'); }
+  catch (error) { logPc(`screen wake lock release failed error=${error?.message || 'unavailable'}`); }
+}
+
+function handlePageResume(source) {
+  if (!roomCode || manuallyLeaving) return;
+  logPc(`page resumed event=${source}`);
+  void acquireWakeLock();
+  void checkLocalTrackHealth(source);
+  if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+    setServerStatus('Reconnecting');
+    if (!reconnectTimer) scheduleReconnect();
+  }
+  for (const [peerId, connection] of peerConnections) {
+    if (connection.connectionState === 'disconnected' || connection.connectionState === 'failed') {
+      if (!peerRecoveryTimers.has(peerId)) schedulePeerRecovery(peerId, connection, connection.connectionState);
+    }
+  }
+}
+
+function setupPhoneCallHint() {
+  const touchDevice = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+  if (!touchDevice) return;
+  phoneCallHint.textContent = ('wakeLock' in navigator && navigator.wakeLock?.request)
+    ? 'Keep the screen on for the best audio. Your phone may stop the microphone when the screen is off.'
+    : 'Your browser cannot keep the screen on. Keep Socialka open.';
+  phoneCallHint.hidden = false;
+}
+
 async function logPeerStats(peerId, connection) {
   try {
     const report = await connection.getStats();
@@ -737,6 +867,77 @@ function startPeerDiagnostics() {
   }, 10000);
 }
 
+function getNegotiatedOpusFmtp(connection) {
+  const sdp = `${connection.localDescription?.sdp || ''}\r\n${connection.remoteDescription?.sdp || ''}`;
+  const lines = sdp.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(/^a=rtpmap:(\d+) opus\/48000/i);
+    if (!match) continue;
+    const fmtp = lines.find((line) => line.startsWith(`a=fmtp:${match[1]}`));
+    if (!fmtp) continue;
+    return Object.fromEntries(fmtp.replace(/^a=fmtp:\d+\s*/i, '').split(';').map((part) => part.trim().split('=')).filter(([key]) => key).map(([key, ...value]) => [key.toLowerCase(), value.join('=')]));
+  }
+  return {};
+}
+
+async function updateDropoutDiagnostics() {
+  const inboundRows = [];
+  for (const [peerId, connection] of peerConnections) {
+    try {
+      const report = await connection.getStats();
+      const stats = Array.from(report.values());
+      const inbound = stats.filter((item) => item.type === 'inbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
+      const outbound = stats.filter((item) => item.type === 'outbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
+      const details = [];
+      for (const item of inbound) {
+        const fields = [
+          ['packetsLost', item.packetsLost], ['packetsReceived', item.packetsReceived],
+          ['jitterMs', Number.isFinite(item.jitter) ? item.jitter * 1000 : undefined],
+          ['bufferMs', Number.isFinite(item.jitterBufferDelay) && Number.isFinite(item.jitterBufferEmittedCount) && item.jitterBufferEmittedCount > 0 ? item.jitterBufferDelay / item.jitterBufferEmittedCount * 1000 : undefined],
+          ['concealedSamples', item.concealedSamples], ['totalSamplesReceived', item.totalSamplesReceived],
+          ['insertedSamplesForDeceleration', item.insertedSamplesForDeceleration],
+          ['removedSamplesForAcceleration', item.removedSamplesForAcceleration], ['audioLevel', item.audioLevel]
+        ];
+        const concealment = Number.isFinite(item.concealedSamples) && Number.isFinite(item.totalSamplesReceived) && item.totalSamplesReceived > 0 ? item.concealedSamples / item.totalSamplesReceived * 100 : undefined;
+        if (Number.isFinite(concealment)) fields.push(['concealmentPct', concealment]);
+        details.push(...fields.filter(([, value]) => Number.isFinite(value)).map(([key, value]) => `${key}=${['jitterMs', 'bufferMs', 'concealmentPct'].includes(key) ? Number(value).toFixed(1) : value}`));
+        const denominator = Number.isFinite(item.packetsLost) && Number.isFinite(item.packetsReceived) ? item.packetsLost + item.packetsReceived : 0;
+        inboundRows.push({
+          lostPct: denominator > 0 ? item.packetsLost / denominator * 100 : undefined,
+          jitter: Number.isFinite(item.jitter) ? item.jitter * 1000 : undefined,
+          buffer: Number.isFinite(item.jitterBufferDelay) && item.jitterBufferEmittedCount > 0 ? item.jitterBufferDelay / item.jitterBufferEmittedCount * 1000 : undefined,
+          concealed: concealment
+        });
+      }
+      const outboundFields = [];
+      for (const item of outbound) {
+        if (Number.isFinite(item.packetsSent)) outboundFields.push(`packetsSent=${item.packetsSent}`);
+        if (Number.isFinite(item.bytesSent) && Number.isFinite(item.timestamp)) {
+          const key = `${peerId}:${item.id}`;
+          const previous = previousDropoutStats.get(key);
+          if (previous && item.timestamp > previous.timestamp && item.bytesSent >= previous.bytesSent) outboundFields.push(`bitrateKbps=${(((item.bytesSent - previous.bytesSent) * 8) / (item.timestamp - previous.timestamp)).toFixed(1)}`);
+          previousDropoutStats.set(key, { bytesSent: item.bytesSent, timestamp: item.timestamp });
+        }
+      }
+      if (outbound.length) {
+        const fmtp = getNegotiatedOpusFmtp(connection);
+        outboundFields.push(`codec=Opus DTX=${fmtp.usedtx === undefined ? 'unknown' : fmtp.usedtx === '0' ? 'off' : 'on'} FEC=${fmtp.useinbandfec === undefined ? 'unknown' : fmtp.useinbandfec === '1' ? 'on' : 'off'}`);
+        for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate', 'useinbandfec', 'usedtx']) if (fmtp[key] !== undefined) outboundFields.push(`${key}=${fmtp[key]}`);
+      }
+      logPc(`audio diagnostics peer=${String(peerId).slice(0, 12)} inbound{${details.join(' ') || 'unavailable'}} outbound{${outboundFields.join(' ') || 'unavailable'}}`);
+    } catch (error) { logPc(`audio diagnostics unavailable peer=${String(peerId).slice(0, 12)} error=${error?.message || 'stats failed'}`); }
+  }
+  const aggregate = (key) => {
+    const values = inboundRows.map((row) => row[key]).filter(Number.isFinite);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  };
+  const loss = aggregate('lostPct');
+  const jitter = aggregate('jitter');
+  const buffer = aggregate('buffer');
+  const concealed = aggregate('concealed');
+  dropoutStatsLine.textContent = `loss ${loss === null ? '—' : `${loss.toFixed(1)}%`} · jitter ${jitter === null ? '—' : `${jitter.toFixed(1)} ms`} · buffer ${buffer === null ? '—' : `${buffer.toFixed(1)} ms`} · concealed ${concealed === null ? '—' : `${concealed.toFixed(1)}%`}`;
+}
+
 function closePeerConnections() {
   for (const peerId of peerRecoveryTimers.keys()) clearPeerRecovery(peerId);
   for (const timer of peerLeftTimers.values()) clearTimeout(timer);
@@ -761,6 +962,7 @@ function createPeerConnection(peerId) {
   peerConnections.set(peerId, connection);
   remoteAudioByPeer.set(peerId, remoteAudio);
   for (const track of localStream.getTracks()) connection.addTrack(track, localStream);
+  applyPlaybackBuffer(connection);
   applyAudioBitrate(connection);
 
   // Opus bitrate and stereo preferences can be set on the audio sender here later.
@@ -770,6 +972,7 @@ function createPeerConnection(peerId) {
   };
   connection.ontrack = ({ streams }) => {
     if (streams[0]) {
+      applyPlaybackBuffer(connection);
       remoteAudio.srcObject = streams[0];
       createAnalyser(peerId, streams[0]);
       remoteAudio.play().catch(() => {});
@@ -795,6 +998,45 @@ function createPeerConnection(peerId) {
   };
   logPc(`peer=${String(peerId).slice(0, 12)} created connectionState=${connection.connectionState} iceConnectionState=${connection.iceConnectionState} signalingState=${connection.signalingState}`);
   return connection;
+}
+
+function supportsPlaybackBuffer(connection = null) {
+  try {
+    if (typeof RTCRtpReceiver !== 'undefined' && 'jitterBufferTarget' in RTCRtpReceiver.prototype) return true;
+    return Boolean(connection?.getReceivers().some((receiver) => 'jitterBufferTarget' in receiver));
+  } catch { return false; }
+}
+
+function updatePlaybackBufferUI() {
+  const supported = supportsPlaybackBuffer() || Array.from(peerConnections.values()).some((connection) => supportsPlaybackBuffer(connection));
+  playbackBufferPicker.hidden = !supported;
+  playbackBufferButtons.forEach((button) => {
+    const selected = button.dataset.playbackBuffer === selectedPlaybackBuffer;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-checked', String(selected));
+  });
+}
+
+function applyPlaybackBuffer(connection) {
+  let applied = false;
+  try {
+    for (const receiver of connection.getReceivers()) {
+      if (receiver.track?.kind !== 'audio' || !('jitterBufferTarget' in receiver)) continue;
+      receiver.jitterBufferTarget = PLAYBACK_BUFFER_MS[selectedPlaybackBuffer];
+      applied = true;
+    }
+  } catch (error) { logPc(`playback buffer apply failed error=${error?.message || 'unavailable'}`); }
+  if (applied) logPc(`playback buffer applied mode=${selectedPlaybackBuffer} targetMs=${PLAYBACK_BUFFER_MS[selectedPlaybackBuffer] || 'unset'}`);
+  updatePlaybackBufferUI();
+}
+
+function selectPlaybackBuffer(value) {
+  if (!Object.prototype.hasOwnProperty.call(PLAYBACK_BUFFER_MS, value)) return;
+  selectedPlaybackBuffer = value;
+  try { localStorage.setItem('socialka-playback-buffer', value); } catch { /* Storage is optional. */ }
+  for (const connection of peerConnections.values()) applyPlaybackBuffer(connection);
+  updatePlaybackBufferUI();
+  logPc(`playback buffer changed mode=${value} targetMs=${PLAYBACK_BUFFER_MS[value] || 'unset'}`);
 }
 
 async function makeOffer(peerId) {
@@ -860,7 +1102,7 @@ async function handleSignal(message) {
     else if (!existingConnection) createPeerConnection(peerId);
   } else if (message.type === 'offer') {
     const connection = createPeerConnection(message.from);
-    await connection.setRemoteDescription({ ...message.description, sdp: mungeOpusSdp(message.description.sdp) });
+    await connection.setRemoteDescription(message.description);
     await applyPendingIce(message.from, connection);
     const answer = await connection.createAnswer();
     await connection.setLocalDescription({ type: answer.type, sdp: mungeOpusSdp(answer.sdp) });
@@ -868,7 +1110,7 @@ async function handleSignal(message) {
   } else if (message.type === 'answer') {
     const connection = peerConnections.get(message.from);
     if (connection) {
-      await connection.setRemoteDescription({ ...message.description, sdp: mungeOpusSdp(message.description.sdp) });
+      await connection.setRemoteDescription(message.description);
       await applyPendingIce(message.from, connection);
     }
   } else if (message.type === 'ice') {
@@ -1047,6 +1289,9 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true } = {
   statsTimer = null;
   clearInterval(diagnosticStatsTimer);
   diagnosticStatsTimer = null;
+  clearInterval(dropoutStatsTimer);
+  dropoutStatsTimer = null;
+  void releaseWakeLock();
   if (notifyServer && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' });
   if (socket) {
     const oldSocket = socket;
@@ -1061,6 +1306,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true } = {
   speakingTimer = null;
   clearParticipants();
   previousAudioStats.clear();
+  previousDropoutStats.clear();
   iceRestartAttempts.clear();
   localPeerId = null;
   roomFirstPeerId = null;
@@ -1068,6 +1314,8 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true } = {
   localStream = null;
   roomCode = '';
   audioLost = false;
+  statsLine.textContent = '';
+  dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
   muteButton.setAttribute('aria-pressed', 'false');
   muteButton.textContent = 'Mute';
   rejoinButton.hidden = true;
@@ -1120,6 +1368,7 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
     if (localStream) createAnalyser('local', localStream);
     startSpeakingMonitor();
     startPeerDiagnostics();
+    logLocalTrackSettings('call start');
     participants.clear();
     participants.set('local', {
       name: localDisplayName,
@@ -1133,7 +1382,11 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
     callScreen.hidden = false;
     setAudioStatus('Connecting', 'connecting');
     statsLine.textContent = '';
+    dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
     statsTimer = setInterval(updateAudioStats, 2000);
+    dropoutStatsTimer = setInterval(() => { void updateDropoutDiagnostics(); }, 5000);
+    setupPhoneCallHint();
+    void acquireWakeLock();
     openSocket();
     return true;
   } catch (error) {
@@ -1225,7 +1478,16 @@ void refreshAudioDevices();
 for (const button of modeButtons) {
   button.addEventListener('click', () => selectAudioMode(button.dataset.audioMode));
 }
+for (const button of playbackBufferButtons) {
+  button.addEventListener('click', () => selectPlaybackBuffer(button.dataset.playbackBuffer));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') handlePageResume('visibilitychange');
+});
+window.addEventListener('pageshow', () => handlePageResume('pageshow'));
+setupPhoneCallHint();
 updateModeUI();
+updatePlaybackBufferUI();
 
 window.addEventListener('load', () => {
   try {

@@ -59,11 +59,15 @@
         <div class="connection-status"><span>Server</span><strong id="server-status" class="status-value">Connecting</strong></div>
         <div class="connection-status"><span class="status-dot"></span><span>Audio</span><strong id="call-status" class="status-value" role="status" aria-live="polite">Connecting</strong></div>
       </div>
-      <p id="audio-stats" class="audio-stats" aria-live="off"></p>
+      <div class="audio-stats-group" aria-live="off">
+        <p id="audio-stats" class="audio-stats"></p>
+        <p id="dropout-stats" class="audio-stats dropout-stats">loss — · jitter — ms · buffer — ms · concealed —%</p>
+      </div>
       <div class="call-controls">
         <button id="mute-button" class="secondary-button" type="button" aria-pressed="false">Mute</button>
         <button id="leave-button" class="leave-button" type="button">Leave call</button>
       </div>
+      <p id="phone-call-hint" class="phone-call-hint" hidden></p>
       <button id="rejoin-button" class="rejoin-button" type="button" hidden>Rejoin</button>
       <button id="debug-toggle" class="debug-toggle" type="button" aria-expanded="false" aria-controls="debug-panel">Debug</button>
       <section id="debug-panel" class="debug-panel" aria-label="Connection debug log" hidden>
@@ -93,6 +97,14 @@
         </div>
         <p id="device-hint" class="settings-hint" role="status" aria-live="polite"></p>
         <p id="speaker-hint" class="settings-hint" role="status" aria-live="polite" hidden></p>
+        <div id="playback-buffer-picker" class="buffer-settings" hidden>
+          <span class="buffer-label">Playback buffer</span>
+          <div class="mode-picker buffer-picker" role="radiogroup" aria-label="Playback buffer">
+            <button class="mode-option" type="button" role="radio" data-playback-buffer="low" aria-checked="true">Low latency</button>
+            <button class="mode-option" type="button" role="radio" data-playback-buffer="balanced" aria-checked="false">Balanced</button>
+            <button class="mode-option" type="button" role="radio" data-playback-buffer="stable" aria-checked="false">Stable</button>
+          </div>
+        </div>
         <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
       </section>
     </div>

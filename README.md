@@ -39,6 +39,8 @@ Participants appear by display name, with a generated Guest name when no name is
 
 The signaling server and browser exchange heartbeats and reconnect with backoff while keeping a healthy peer audio connection alive. Use **Debug** during a call to inspect recent WebSocket, ICE and peer connection events; the panel keeps the latest 100 timestamped lines and can copy them to the clipboard.
 
+During calls, Socialka requests a screen wake lock where the browser supports it and checks microphone health when the page returns to the foreground. **Audio settings** includes a playback buffer choice (Low latency, Balanced or Stable) on browsers that support receiver jitter-buffer targets. The Debug panel also reports inbound packet loss, jitter, buffering and concealment, plus outbound Opus settings and bitrate, to help diagnose audio dropouts.
+
 ## Notes
 
 - Rooms currently allow up to two participants.
