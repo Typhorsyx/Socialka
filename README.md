@@ -33,6 +33,8 @@ Create a **Web Service** from this repository. Set the build command to `npm ins
 
 Choose **Voice** for noise and echo processing, or **High quality** for stereo music-friendly capture. High quality disables echo cancellation; use headphones. The selection is remembered on the device and can be changed during a call.
 
+Audio settings let you choose a microphone and, where supported, a speaker; device choices are remembered and the microphone can be changed before or during a call. Device names may appear only after microphone permission, and speaker selection is unavailable in iOS Safari and Firefox, where the system sound settings control output.
+
 ## Notes
 
 - Rooms currently allow up to two participants.

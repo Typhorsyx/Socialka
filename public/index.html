@@ -23,6 +23,7 @@
       <p class="eyebrow">PRIVATE VOICE ROOM</p>
       <h1 id="join-title">Talk, simply.</h1>
       <p class="intro">Enter a room code to start a voice call.</p>
+      <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
       <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
         <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
         <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false">High quality</button>
@@ -40,6 +41,7 @@
       <p class="eyebrow">VOICE ROOM</p>
       <h1 id="call-title">In the call</h1>
       <p class="room-label">Room <strong id="active-room"></strong></p>
+      <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
       <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
         <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
         <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false">High quality</button>
@@ -54,6 +56,26 @@
       </div>
       <audio id="remote-audio" autoplay playsinline></audio>
     </section>
+    <div id="audio-settings" class="settings-overlay" hidden>
+      <div class="settings-backdrop" data-close-audio-settings></div>
+      <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-heading">
+          <h2 id="settings-title">Audio settings</h2>
+          <button id="settings-close" class="settings-close" type="button" aria-label="Close audio settings">×</button>
+        </div>
+        <div class="settings-field">
+          <label for="microphone-select">Microphone</label>
+          <select id="microphone-select"><option value="">System default</option></select>
+        </div>
+        <div class="settings-field">
+          <label for="speaker-select">Speaker</label>
+          <select id="speaker-select"><option value="">System default</option></select>
+        </div>
+        <p id="device-hint" class="settings-hint" role="status" aria-live="polite"></p>
+        <p id="speaker-hint" class="settings-hint" role="status" aria-live="polite" hidden></p>
+        <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+      </section>
+    </div>
     <footer>Calls are made directly between participants.</footer>
   </main>
 </body>

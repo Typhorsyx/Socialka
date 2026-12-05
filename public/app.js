@@ -45,6 +45,20 @@ const modeButtons = Array.from(document.querySelectorAll('[data-audio-mode]'));
 const modeHints = Array.from(document.querySelectorAll('[data-mode-hint]'));
 const modeError = document.querySelector('#mode-error');
 const statsLine = document.querySelector('#audio-stats');
+const audioSettings = document.querySelector('#audio-settings');
+const settingsClose = document.querySelector('#settings-close');
+const microphoneSelect = document.querySelector('#microphone-select');
+const speakerSelect = document.querySelector('#speaker-select');
+const deviceHint = document.querySelector('#device-hint');
+const speakerHint = document.querySelector('#speaker-hint');
+const settingsStatus = document.querySelector('#audio-settings-status');
+const settingsOpenButtons = Array.from(document.querySelectorAll('[data-open-audio-settings]'));
+const settingsCloseTargets = Array.from(document.querySelectorAll('[data-close-audio-settings]'));
+
+function readSavedDeviceId(key) {
+  try { return localStorage.getItem(key) || ''; }
+  catch { return ''; }
+}
 
 function readSavedMode() {
   try {
@@ -57,6 +71,8 @@ function readSavedMode() {
 
 let roomCode = '';
 let selectedMode = readSavedMode();
+let selectedMicrophoneId = readSavedDeviceId('socialka-microphone-id');
+let selectedSpeakerId = readSavedDeviceId('socialka-speaker-id');
 let socket = null;
 let localStream = null;
 let localPeerId = null;
@@ -64,10 +80,15 @@ let reconnectTimer = null;
 let manuallyLeaving = false;
 let statsTimer = null;
 let modeErrorTimer = null;
+let deviceMessageTimer = null;
+let microphonePermissionGranted = false;
+let recoveringMicrophone = false;
+let settingsReturnFocus = null;
 const peerConnections = new Map();
 // Group calls can extend this per-peer connection map beyond the current two-person room.
 const pendingIceCandidates = new Map();
 const previousAudioStats = new Map();
+const remoteAudioByPeer = new Map();
 
 function updateModeUI() {
   for (const button of modeButtons) {
@@ -83,12 +104,203 @@ function saveMode(mode) {
   catch { /* Storage may be unavailable in private browsing. */ }
 }
 
-async function captureAudio(mode) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_MODES[mode].constraints, video: false });
+function saveDeviceIds() {
+  try {
+    localStorage.setItem('socialka-microphone-id', selectedMicrophoneId);
+    localStorage.setItem('socialka-speaker-id', selectedSpeakerId);
+  } catch { /* Storage may be unavailable in private browsing. */ }
+}
+
+function deviceLabel(device, index, kind) {
+  if (device.label) return device.label;
+  return `${kind} ${index + 1}`;
+}
+
+function fillDeviceSelect(select, devices, kind, selectedId) {
+  select.replaceChildren(new Option('System default', ''));
+  devices.filter((device) => device.deviceId && device.deviceId !== 'default').forEach((device, index) => {
+    select.add(new Option(deviceLabel(device, index, kind), device.deviceId));
+  });
+  select.value = devices.some((device) => device.deviceId === selectedId) ? selectedId : '';
+}
+
+function speakerSelectionSupported() {
+  return typeof remoteAudio.setSinkId === 'function';
+}
+
+async function applySpeakerOutput(deviceId = selectedSpeakerId) {
+  if (!speakerSelectionSupported()) return;
+  // The current two-person UI routes all peer audio through remoteAudio; map values cover each active peer.
+  const targets = new Set(remoteAudioByPeer.values());
+  if (!targets.size) targets.add(remoteAudio);
+  await Promise.all(Array.from(targets, (audio) => audio.setSinkId(deviceId || '')));
+}
+
+async function refreshAudioDevices() {
+  const mediaDevices = navigator.mediaDevices;
+  if (!mediaDevices?.enumerateDevices) {
+    microphoneSelect.disabled = true;
+    speakerSelect.disabled = true;
+    deviceHint.textContent = 'Audio device selection is not available in this browser.';
+    speakerHint.hidden = false;
+    speakerHint.textContent = 'Speaker selection is not supported in this browser. Use the system sound settings.';
+    return;
+  }
+
+  try {
+    const devices = await mediaDevices.enumerateDevices();
+    const inputs = devices.filter((device) => device.kind === 'audioinput');
+    const outputs = devices.filter((device) => device.kind === 'audiooutput');
+    const inputIds = new Set(inputs.map((device) => device.deviceId));
+    const outputIds = new Set(outputs.map((device) => device.deviceId));
+
+    if (microphonePermissionGranted && selectedMicrophoneId && !inputIds.has(selectedMicrophoneId)) {
+      selectedMicrophoneId = '';
+      saveDeviceIds();
+    }
+    if (microphonePermissionGranted && selectedSpeakerId && !outputIds.has(selectedSpeakerId)) {
+      selectedSpeakerId = '';
+      saveDeviceIds();
+      try { await applySpeakerOutput(''); } catch { /* A removed output falls back to the system default. */ }
+    }
+
+    fillDeviceSelect(microphoneSelect, inputs, 'Microphone', selectedMicrophoneId);
+    microphoneSelect.disabled = inputs.length === 0;
+    if (!inputs.length) deviceHint.textContent = 'No microphone devices are available.';
+    else if (!microphonePermissionGranted && inputs.every((device) => !device.label)) {
+      deviceHint.textContent = 'Microphone names appear after microphone permission is granted.';
+    } else deviceHint.textContent = '';
+
+    fillDeviceSelect(speakerSelect, outputs, 'Speaker', selectedSpeakerId);
+    speakerSelect.disabled = !speakerSelectionSupported() || outputs.length === 0;
+    speakerHint.hidden = speakerSelectionSupported();
+    speakerHint.textContent = speakerSelectionSupported()
+      ? (outputs.length ? '' : 'No speaker devices are available; using the system default.')
+      : 'Speaker selection is not supported in this browser. Use the system sound settings.';
+    if (speakerSelectionSupported() && !selectedSpeakerId && outputs.length === 0) speakerHint.hidden = false;
+
+    if (speakerSelectionSupported() && (!selectedSpeakerId || outputIds.has(selectedSpeakerId))) {
+      try {
+        await applySpeakerOutput(selectedSpeakerId);
+      } catch {
+        if (selectedSpeakerId) {
+          showDeviceMessage('Could not restore the saved speaker. Using the system output.');
+        }
+      }
+    }
+  } catch {
+    deviceHint.textContent = 'Could not list audio devices. Check browser permissions and try again.';
+  }
+}
+
+async function captureAudio(mode, deviceId = selectedMicrophoneId, allowDefaultFallback = false) {
+  const makeStream = (selectedId) => navigator.mediaDevices.getUserMedia({
+    audio: {
+      ...AUDIO_MODES[mode].constraints,
+      ...(selectedId ? { deviceId: { exact: selectedId } } : {})
+    },
+    video: false
+  });
+  let stream;
+  let usedDeviceId = deviceId;
+  try {
+    stream = await makeStream(deviceId);
+  } catch (error) {
+    if (!deviceId || !allowDefaultFallback || !['NotFoundError', 'DevicesNotFoundError', 'OverconstrainedError'].includes(error.name)) throw error;
+    stream = await makeStream('');
+    usedDeviceId = '';
+  }
   for (const track of stream.getAudioTracks()) {
     try { track.contentHint = AUDIO_MODES[mode].contentHint; } catch { /* contentHint is optional. */ }
   }
-  return stream;
+  microphonePermissionGranted = true;
+  await refreshAudioDevices();
+  return { stream, deviceId: usedDeviceId };
+}
+
+function watchMicrophoneTrack(track) {
+  track.addEventListener('ended', async () => {
+    if (localStream?.getAudioTracks()[0] !== track || manuallyLeaving || recoveringMicrophone) return;
+    recoveringMicrophone = true;
+    selectedMicrophoneId = '';
+    saveDeviceIds();
+    microphoneSelect.value = '';
+    const recovered = await changeMicrophone('', { showError: false });
+    showDeviceMessage(recovered
+      ? 'Microphone disconnected. Switched to the system default.'
+      : 'Microphone disconnected. Could not access the system default.');
+    recoveringMicrophone = false;
+  });
+}
+
+async function replaceLocalStream(nextStream) {
+  const nextTrack = nextStream.getAudioTracks()[0];
+  if (!nextTrack) {
+    nextStream.getTracks().forEach((track) => track.stop());
+    throw new Error('No audio track was captured.');
+  }
+  const oldStream = localStream;
+  const oldTrack = oldStream?.getAudioTracks()[0] || null;
+  nextTrack.enabled = oldTrack ? oldTrack.enabled : true;
+  const replaced = [];
+  try {
+    for (const connection of peerConnections.values()) {
+      const senders = connection.getSenders().filter((item) => item.track?.kind === 'audio');
+      for (const sender of senders) {
+        await sender.replaceTrack(nextTrack);
+        replaced.push(sender);
+      }
+    }
+  } catch (error) {
+    for (const sender of replaced) {
+      try { await sender.replaceTrack(oldTrack); } catch { /* Keep the existing stream if rollback is unavailable. */ }
+    }
+    nextStream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+
+  localStream = nextStream;
+  watchMicrophoneTrack(nextTrack);
+  oldStream?.getTracks().forEach((track) => track.stop());
+}
+
+function showDeviceMessage(message) {
+  settingsStatus.textContent = message;
+  joinStatus.textContent = message;
+  modeError.textContent = message;
+  clearTimeout(deviceMessageTimer);
+  deviceMessageTimer = setTimeout(() => {
+    settingsStatus.textContent = '';
+    joinStatus.textContent = '';
+    modeError.textContent = '';
+  }, 5000);
+}
+
+function openAudioSettings(button) {
+  settingsReturnFocus = button;
+  audioSettings.hidden = false;
+  settingsClose.focus();
+  void refreshAudioDevices();
+}
+
+function closeAudioSettings() {
+  audioSettings.hidden = true;
+  settingsReturnFocus?.focus();
+}
+
+async function changeMicrophone(deviceId, { showError = true } = {}) {
+  try {
+    const capture = await captureAudio(selectedMode, deviceId, false);
+    await replaceLocalStream(capture.stream);
+    selectedMicrophoneId = capture.deviceId;
+    saveDeviceIds();
+    await refreshAudioDevices();
+    return true;
+  } catch (error) {
+    microphoneSelect.value = selectedMicrophoneId;
+    if (showError) showDeviceMessage('Could not switch microphone. The current microphone is still in use.');
+    return false;
+  }
 }
 
 function mungeOpusSdp(sdp) {
@@ -148,33 +360,13 @@ async function selectAudioMode(mode) {
   modeButtons.forEach((button) => { button.disabled = true; });
   modeError.textContent = '';
   try {
-    const nextStream = await captureAudio(mode);
-    const oldTrack = localStream.getAudioTracks()[0];
-    const nextTrack = nextStream.getAudioTracks()[0];
-    nextTrack.enabled = oldTrack ? oldTrack.enabled : true;
-    const replaced = [];
-    try {
-      for (const connection of peerConnections.values()) {
-        const sender = connection.getSenders().find((item) => item.track?.kind === 'audio');
-        if (sender) {
-          await sender.replaceTrack(nextTrack);
-          replaced.push({ sender, oldTrack });
-        }
-      }
-    } catch (error) {
-      for (const { sender, oldTrack: previousTrack } of replaced) {
-        try { await sender.replaceTrack(previousTrack); } catch { /* Preserve the current mic if rollback is unavailable. */ }
-      }
-      nextStream.getTracks().forEach((track) => track.stop());
-      throw error;
-    }
-
-    const previousStream = localStream;
-    localStream = nextStream;
+    const capture = await captureAudio(mode, selectedMicrophoneId, true);
+    await replaceLocalStream(capture.stream);
     selectedMode = mode;
+    selectedMicrophoneId = capture.deviceId;
     saveMode(mode);
+    saveDeviceIds();
     updateModeUI();
-    previousStream.getTracks().forEach((track) => track.stop());
     await Promise.all(Array.from(peerConnections.values(), (connection) => applyAudioBitrate(connection, mode)));
   } catch (error) {
     modeError.textContent = 'Could not switch audio mode. Keeping the current microphone.';
@@ -198,6 +390,7 @@ function send(message) {
 function closePeerConnections() {
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
+  remoteAudioByPeer.clear();
   pendingIceCandidates.clear();
   remoteAudio.srcObject = null;
 }
@@ -212,6 +405,7 @@ function createPeerConnection(peerId) {
   if (peerConnections.has(peerId)) return peerConnections.get(peerId);
   const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   peerConnections.set(peerId, connection);
+  remoteAudioByPeer.set(peerId, remoteAudio);
   for (const track of localStream.getTracks()) connection.addTrack(track, localStream);
   applyAudioBitrate(connection);
 
@@ -279,6 +473,7 @@ async function handleSignal(message) {
   } else if (message.type === 'peer-left') {
     peerConnections.get(message.peerId)?.close();
     peerConnections.delete(message.peerId);
+    remoteAudioByPeer.delete(message.peerId);
     pendingIceCandidates.delete(message.peerId);
     remoteAudio.srcObject = null;
     setCallStatus(peerConnections.size ? 'Disconnected' : 'Waiting for someone to join…', peerConnections.size ? 'disconnected' : 'waiting');
@@ -380,6 +575,20 @@ async function finishCall(notifyServer = true) {
   joinButton.disabled = false;
 }
 
+async function changeSpeaker(deviceId) {
+  const previousId = selectedSpeakerId;
+  try {
+    if (!speakerSelectionSupported()) throw new Error('Speaker selection is not supported.');
+    await applySpeakerOutput(deviceId);
+    selectedSpeakerId = deviceId;
+    saveDeviceIds();
+    speakerSelect.value = deviceId;
+  } catch {
+    speakerSelect.value = previousId;
+    showDeviceMessage('Could not change speaker. The current output is still in use.');
+  }
+}
+
 joinForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   roomCode = roomInput.value.trim();
@@ -388,7 +597,13 @@ joinForm.addEventListener('submit', async (event) => {
   joinButton.disabled = true;
   manuallyLeaving = false;
   try {
-    localStream = await captureAudio(selectedMode);
+    const currentTrack = localStream?.getAudioTracks()[0];
+    if (!currentTrack || currentTrack.readyState !== 'live') {
+      const capture = await captureAudio(selectedMode, selectedMicrophoneId, true);
+      await replaceLocalStream(capture.stream);
+      selectedMicrophoneId = capture.deviceId;
+      saveDeviceIds();
+    }
     activeRoom.textContent = roomCode;
     joinScreen.hidden = true;
     callScreen.hidden = false;
@@ -414,6 +629,25 @@ muteButton.addEventListener('click', () => {
 });
 
 leaveButton.addEventListener('click', () => finishCall());
+
+settingsOpenButtons.forEach((button) => {
+  button.addEventListener('click', () => openAudioSettings(button));
+});
+settingsClose.addEventListener('click', closeAudioSettings);
+settingsCloseTargets.forEach((target) => target.addEventListener('click', closeAudioSettings));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !audioSettings.hidden) closeAudioSettings();
+});
+microphoneSelect.addEventListener('change', () => {
+  void changeMicrophone(microphoneSelect.value);
+});
+speakerSelect.addEventListener('change', () => {
+  void changeSpeaker(speakerSelect.value);
+});
+if (navigator.mediaDevices?.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', () => { void refreshAudioDevices(); });
+}
+void refreshAudioDevices();
 
 for (const button of modeButtons) {
   button.addEventListener('click', () => selectAudioMode(button.dataset.audioMode));
