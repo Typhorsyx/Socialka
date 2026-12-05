@@ -51,7 +51,7 @@ In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and
 
 ## Notes
 
-- Rooms currently allow up to two participants.
+- Rooms support up to four participants with a full-mesh audio connection; each participant has a separate connection, remote audio output, and local volume control.
 - The client reconnects its signaling WebSocket and rejoins its room after a dropped connection.
 - The client uses Google's public STUN server. A TURN server may be needed for some networks; the ICE configuration is marked in `public/app.js`.
-- Comments in `public/app.js` mark where Opus settings, group-call support, and chat signaling can be added in later stages.
+- Comments in `public/app.js` mark where future Opus refinements and chat signaling can be added.

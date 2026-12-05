@@ -81,10 +81,11 @@
           <strong>Connection log</strong>
           <button id="copy-debug-log" class="debug-copy" type="button">Copy log</button>
         </div>
+        <div id="peer-debug-stats" class="peer-debug-stats" aria-live="off"></div>
         <pre id="debug-log" aria-live="off"></pre>
         <p id="debug-copy-status" class="debug-copy-status" role="status" aria-live="polite"></p>
       </section>
-      <audio id="remote-audio" autoplay playsinline></audio>
+      <div id="remote-audios" class="remote-audios" aria-hidden="true"></div>
     </section>
     <div id="audio-settings" class="settings-overlay" hidden>
       <div class="settings-backdrop" data-close-audio-settings></div>

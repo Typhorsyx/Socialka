@@ -42,6 +42,7 @@ const serverStatus = document.querySelector('#server-status');
 const activeRoom = document.querySelector('#active-room');
 const participantCount = document.querySelector('#participant-count');
 const participantsList = document.querySelector('#participants-list');
+const peerDebugStats = document.querySelector('#peer-debug-stats');
 const muteButton = document.querySelector('#mute-button');
 const leaveButton = document.querySelector('#leave-button');
 const rejoinButton = document.querySelector('#rejoin-button');
@@ -50,7 +51,7 @@ const debugPanel = document.querySelector('#debug-panel');
 const debugLog = document.querySelector('#debug-log');
 const copyDebugButton = document.querySelector('#copy-debug-log');
 const debugCopyStatus = document.querySelector('#debug-copy-status');
-const remoteAudio = document.querySelector('#remote-audio');
+const remoteAudioContainer = document.querySelector('#remote-audios');
 // A future music player can be placed alongside the remote call audio controls.
 const modeButtons = Array.from(document.querySelectorAll('[data-audio-mode]'));
 const modeHints = Array.from(document.querySelectorAll('[data-mode-hint]'));
@@ -147,7 +148,9 @@ let speakingTimer = null;
 let audioLost = false;
 let settingsReturnFocus = null;
 const peerConnections = new Map();
-// Group calls can extend this per-peer connection map beyond the current two-person room.
+const offerInitiatedPeers = new Set();
+const remoteVolumes = new Map();
+// Full mesh uses one peer connection for each remote participant.
 const pendingIceCandidates = new Map();
 const previousAudioStats = new Map();
 const previousDropoutStats = new Map();
@@ -214,7 +217,9 @@ function renderParticipants() {
     avatar.className = 'participant-avatar';
     avatar.setAttribute('aria-hidden', 'true');
     avatar.textContent = (Array.from(participant.name.trim())[0] || '?').toLocaleUpperCase();
-    const details = document.createElement('span');
+    const content = document.createElement('div');
+    content.className = 'participant-content';
+    const details = document.createElement('div');
     details.className = 'participant-details';
     const name = document.createElement('span');
     name.className = 'participant-name';
@@ -235,12 +240,52 @@ function renderParticipants() {
       muted.textContent = '🔇';
       details.append(muted);
     }
-    card.append(avatar, details);
+    const state = document.createElement('small');
+    state.className = 'participant-state';
+    const connectionState = participant.isLocal ? 'You' : (participant.connectionState || 'Waiting for connection');
+    state.textContent = connectionState;
+    state.dataset.state = connectionState.toLowerCase().replace(/\s+/g, '-');
+    content.append(details, state);
+
+    let volume = null;
+    if (!participant.isLocal) {
+      const volumeControl = document.createElement('label');
+      volumeControl.className = 'participant-volume';
+      const volumeName = document.createElement('span');
+      volumeName.textContent = 'Volume';
+      volume = document.createElement('input');
+      volume.type = 'range';
+      volume.min = '0';
+      volume.max = '1';
+      volume.step = '0.05';
+      volume.value = String(remoteVolumes.get(id) ?? 1);
+      volume.setAttribute('aria-label', `Volume for ${participant.name}`);
+      volume.addEventListener('input', () => {
+        const value = Number(volume.value);
+        remoteVolumes.set(id, value);
+        const audio = remoteAudioByPeer.get(id);
+        if (audio) audio.volume = value;
+      });
+      volumeControl.append(volumeName, volume);
+      content.append(volumeControl);
+    }
+    card.append(avatar, content);
     participantsList.append(card);
-    participantCards.set(id, { card, avatar });
+    participantCards.set(id, { card, avatar, state });
     if (participant.speaking && !(participant.isLocal && participant.muted)) avatar.classList.add('is-speaking');
   }
   updateMediaSessionMetadata();
+}
+
+function updatePeerParticipantState(peerId, state) {
+  const participant = participants.get(peerId);
+  if (!participant) return;
+  participant.connectionState = state;
+  const stateElement = participantCards.get(peerId)?.state;
+  if (stateElement) {
+    stateElement.textContent = state;
+    stateElement.dataset.state = String(state).toLowerCase();
+  }
 }
 
 function updateBackgroundStatus() {
@@ -478,15 +523,42 @@ function fillDeviceSelect(select, devices, kind, selectedId) {
 }
 
 function speakerSelectionSupported() {
-  return typeof remoteAudio.setSinkId === 'function';
+  return (typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.setSinkId === 'function') ||
+    Array.from(remoteAudioByPeer.values()).some((audio) => typeof audio.setSinkId === 'function');
 }
 
 async function applySpeakerOutput(deviceId = selectedSpeakerId) {
   if (!speakerSelectionSupported()) return;
-  // The current two-person UI routes all peer audio through remoteAudio; map values cover each active peer.
   const targets = new Set(remoteAudioByPeer.values());
-  if (!targets.size) targets.add(remoteAudio);
   await Promise.all(Array.from(targets, (audio) => audio.setSinkId(deviceId || '')));
+}
+
+function createRemoteAudioElement(peerId) {
+  let audio = remoteAudioByPeer.get(peerId);
+  if (audio) return audio;
+  audio = document.createElement('audio');
+  audio.autoplay = true;
+  audio.playsInline = true;
+  audio.dataset.peerId = peerId;
+  audio.setAttribute('aria-label', `Audio from ${participants.get(peerId)?.name || 'participant'}`);
+  remoteAudioContainer.append(audio);
+  remoteAudioByPeer.set(peerId, audio);
+  audio.volume = remoteVolumes.get(peerId) ?? 1;
+  if (typeof audio.setSinkId === 'function' && selectedSpeakerId) {
+    try {
+      Promise.resolve(audio.setSinkId(selectedSpeakerId)).catch((error) => logPc(`speaker restore failed peer=${String(peerId).slice(0, 12)} error=${error?.message || 'unavailable'}`));
+    } catch (error) { logPc(`speaker restore failed peer=${String(peerId).slice(0, 12)} error=${error?.message || 'unavailable'}`); }
+  }
+  return audio;
+}
+
+function removeRemoteAudioElement(peerId) {
+  const audio = remoteAudioByPeer.get(peerId);
+  if (!audio) return;
+  audio.pause();
+  audio.srcObject = null;
+  audio.remove();
+  remoteAudioByPeer.delete(peerId);
 }
 
 async function refreshAudioDevices() {
@@ -961,9 +1033,8 @@ function showAudioLost(peerId) {
   logPc(`audio lost peer=${String(peerId).slice(0, 12)}`);
 }
 
-function isFirstRoomPeer(peerId) {
-  if (roomFirstPeerId) return localPeerId === roomFirstPeerId;
-  return localPeerId && localPeerId < peerId;
+function isPeerOfferInitiator(peerId) {
+  return offerInitiatedPeers.has(peerId);
 }
 
 async function attemptIceRestart(peerId, connection) {
@@ -991,12 +1062,12 @@ async function attemptIceRestart(peerId, connection) {
 
 function schedulePeerRecovery(peerId, connection, state) {
   clearPeerRecovery(peerId);
-  const firstPeer = isFirstRoomPeer(peerId);
-  const delay = state === 'failed' ? (firstPeer ? 0 : 10000) : 5000;
+  const isOfferer = isPeerOfferInitiator(peerId);
+  const delay = state === 'failed' ? (isOfferer ? 0 : 10000) : 5000;
   peerRecoveryTimers.set(peerId, setTimeout(() => {
     peerRecoveryTimers.delete(peerId);
     if (connection !== peerConnections.get(peerId) || connection.connectionState === 'connected') return;
-    if (firstPeer) void attemptIceRestart(peerId, connection);
+    if (isOfferer) void attemptIceRestart(peerId, connection);
     else if (state === 'disconnected') {
       // Let the first participant's restart offer complete before exposing Rejoin.
       peerRecoveryTimers.set(peerId, setTimeout(() => {
@@ -1120,6 +1191,7 @@ function getNegotiatedOpusFmtp(connection) {
 
 async function updateDropoutDiagnostics() {
   const inboundRows = [];
+  const peerRows = [];
   for (const [peerId, connection] of peerConnections) {
     try {
       const report = await connection.getStats();
@@ -1127,6 +1199,7 @@ async function updateDropoutDiagnostics() {
       const inbound = stats.filter((item) => item.type === 'inbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
       const outbound = stats.filter((item) => item.type === 'outbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
       const details = [];
+      const peerInboundRows = [];
       for (const item of inbound) {
         const fields = [
           ['packetsLost', item.packetsLost], ['packetsReceived', item.packetsReceived],
@@ -1140,13 +1213,24 @@ async function updateDropoutDiagnostics() {
         if (Number.isFinite(concealment)) fields.push(['concealmentPct', concealment]);
         details.push(...fields.filter(([, value]) => Number.isFinite(value)).map(([key, value]) => `${key}=${['jitterMs', 'bufferMs', 'concealmentPct'].includes(key) ? Number(value).toFixed(1) : value}`));
         const denominator = Number.isFinite(item.packetsLost) && Number.isFinite(item.packetsReceived) ? item.packetsLost + item.packetsReceived : 0;
-        inboundRows.push({
+        const inboundRow = {
           lostPct: denominator > 0 ? item.packetsLost / denominator * 100 : undefined,
           jitter: Number.isFinite(item.jitter) ? item.jitter * 1000 : undefined,
           buffer: Number.isFinite(item.jitterBufferDelay) && item.jitterBufferEmittedCount > 0 ? item.jitterBufferDelay / item.jitterBufferEmittedCount * 1000 : undefined,
           concealed: concealment
-        });
+        };
+        inboundRows.push(inboundRow);
+        peerInboundRows.push(inboundRow);
       }
+      const peerMetric = (key) => {
+        const values = peerInboundRows.map((row) => row[key]).filter(Number.isFinite);
+        return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+      };
+      const metricText = (value, suffix) => value === null ? '—' : `${value.toFixed(1)}${suffix}`;
+      peerRows.push({
+        name: participants.get(peerId)?.name || String(peerId).slice(0, 12),
+        text: `loss ${metricText(peerMetric('lostPct'), '%')} · jitter ${metricText(peerMetric('jitter'), ' ms')} · buffer ${metricText(peerMetric('buffer'), ' ms')} · concealed ${metricText(peerMetric('concealed'), '%')}`
+      });
       const outboundFields = [];
       for (const item of outbound) {
         if (Number.isFinite(item.packetsSent)) outboundFields.push(`packetsSent=${item.packetsSent}`);
@@ -1163,7 +1247,18 @@ async function updateDropoutDiagnostics() {
         for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate', 'useinbandfec', 'usedtx']) if (fmtp[key] !== undefined) outboundFields.push(`${key}=${fmtp[key]}`);
       }
       logPc(`audio diagnostics peer=${String(peerId).slice(0, 12)} inbound{${details.join(' ') || 'unavailable'}} outbound{${outboundFields.join(' ') || 'unavailable'}}`);
-    } catch (error) { logPc(`audio diagnostics unavailable peer=${String(peerId).slice(0, 12)} error=${error?.message || 'stats failed'}`); }
+    } catch (error) {
+      const name = participants.get(peerId)?.name || String(peerId).slice(0, 12);
+      peerRows.push({ name, text: `stats unavailable (${error?.message || 'failed'})` });
+      logPc(`audio diagnostics unavailable peer=${String(peerId).slice(0, 12)} error=${error?.message || 'stats failed'}`);
+    }
+  }
+  peerDebugStats.replaceChildren();
+  for (const row of peerRows) {
+    const line = document.createElement('p');
+    line.className = 'peer-debug-stat';
+    line.textContent = `${row.name}: ${row.text}`;
+    peerDebugStats.append(line);
   }
   const aggregate = (key) => {
     const values = inboundRows.map((row) => row[key]).filter(Number.isFinite);
@@ -1183,9 +1278,11 @@ function closePeerConnections() {
   for (const peerId of peerConnections.keys()) disconnectAnalyser(peerId);
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
-  remoteAudioByPeer.clear();
+  for (const peerId of Array.from(remoteAudioByPeer.keys())) removeRemoteAudioElement(peerId);
+  offerInitiatedPeers.clear();
+  remoteVolumes.clear();
   pendingIceCandidates.clear();
-  remoteAudio.srcObject = null;
+  peerDebugStats.replaceChildren();
 }
 
 async function applyPendingIce(peerId, connection) {
@@ -1198,27 +1295,31 @@ function createPeerConnection(peerId) {
   if (peerConnections.has(peerId)) return peerConnections.get(peerId);
   const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   peerConnections.set(peerId, connection);
-  remoteAudioByPeer.set(peerId, remoteAudio);
+  createRemoteAudioElement(peerId);
   for (const track of localStream.getTracks()) connection.addTrack(track, localStream);
   applyPlaybackBuffer(connection);
   applyAudioBitrate(connection);
+  updatePeerParticipantState(peerId, 'Connecting');
 
-  // Opus bitrate and stereo preferences can be set on the audio sender here later.
-  // Group calls will extend this per-peer connection map into an N-participant mesh.
+  // Opus bitrate and stereo preferences are applied on each audio sender here.
+  // Group chat signaling can be added alongside this per-peer mesh later.
   connection.onicecandidate = ({ candidate }) => {
     if (candidate) send({ type: 'ice', target: peerId, candidate });
   };
   connection.ontrack = ({ streams }) => {
     if (streams[0]) {
       applyPlaybackBuffer(connection);
-      remoteAudio.srcObject = streams[0];
+      const audio = createRemoteAudioElement(peerId);
+      audio.srcObject = streams[0];
       createAnalyser(peerId, streams[0]);
-      remoteAudio.play().catch(() => {});
+      audio.play().catch(() => {});
+      void applySpeakerOutput(selectedSpeakerId).catch((error) => logPc(`speaker apply failed peer=${String(peerId).slice(0, 12)} error=${error?.message || 'unavailable'}`));
     }
   };
   connection.onconnectionstatechange = () => {
     const state = connection.connectionState;
     logPc(`peer=${String(peerId).slice(0, 12)} connectionState=${state}`);
+    updatePeerParticipantState(peerId, state);
     if (state === 'connected') {
       clearPeerRecovery(peerId);
       audioLost = false;
@@ -1278,10 +1379,16 @@ function selectPlaybackBuffer(value) {
 }
 
 async function makeOffer(peerId) {
+  offerInitiatedPeers.add(peerId);
   const connection = createPeerConnection(peerId);
-  const offer = await connection.createOffer();
-  await connection.setLocalDescription({ type: offer.type, sdp: mungeOpusSdp(offer.sdp) });
-  send({ type: 'offer', target: peerId, description: connection.localDescription });
+  try {
+    const offer = await connection.createOffer();
+    await connection.setLocalDescription({ type: offer.type, sdp: mungeOpusSdp(offer.sdp) });
+    send({ type: 'offer', target: peerId, description: connection.localDescription });
+  } catch (error) {
+    updatePeerParticipantState(peerId, 'Failed');
+    logPc(`offer failed peer=${String(peerId).slice(0, 12)} error=${error?.message || 'unknown error'}`);
+  }
 }
 
 async function handleSignal(message) {
@@ -1312,7 +1419,10 @@ async function handleSignal(message) {
         ...(preserveParticipants && previous ? previous : {}),
         name: typeof peer === 'string' ? 'Guest' : (peer.name || 'Guest'),
         isLocal: false,
-        muted: false
+        muted: false,
+        connectionState: preserveParticipants && previous?.connectionState
+          ? previous.connectionState
+          : 'Connecting'
       });
     }
     renderParticipants();
@@ -1325,7 +1435,8 @@ async function handleSignal(message) {
       if (!peerId) continue;
       const existingConnection = peerConnections.get(peerId);
       if (existingConnection?.connectionState === 'connected') continue;
-      if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
+      if (!existingConnection && !message.resumed) await makeOffer(peerId);
+      else if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
       else if (!existingConnection) createPeerConnection(peerId);
     }
   } else if (message.type === 'peer-joined') {
@@ -1334,14 +1445,15 @@ async function handleSignal(message) {
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
     clearTimeout(peerLeftTimers.get(peerId));
     peerLeftTimers.delete(peerId);
-    participants.set(peerId, { name: message.name || 'Guest', isLocal: false, muted: false, speaking: false });
+    participants.set(peerId, { name: message.name || 'Guest', isLocal: false, muted: false, speaking: false, connectionState: 'Connecting' });
     renderParticipants();
     const existingConnection = peerConnections.get(peerId);
+    if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
     if (existingConnection?.connectionState === 'connected') return;
-    if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
-    else if (!existingConnection) createPeerConnection(peerId);
+    if (!existingConnection) createPeerConnection(peerId);
   } else if (message.type === 'offer') {
     const connection = createPeerConnection(message.from);
+    updatePeerParticipantState(message.from, 'Connecting');
     await connection.setRemoteDescription(message.description);
     await applyPendingIce(message.from, connection);
     const answer = await connection.createAnswer();
@@ -1367,11 +1479,12 @@ async function handleSignal(message) {
       disconnectAnalyser(peerId);
       peerConnections.get(peerId)?.close();
       peerConnections.delete(peerId);
-      remoteAudioByPeer.delete(peerId);
+      removeRemoteAudioElement(peerId);
+      remoteVolumes.delete(peerId);
+      offerInitiatedPeers.delete(peerId);
       pendingIceCandidates.delete(peerId);
       participants.delete(peerId);
       renderParticipants();
-      if (peerConnections.size === 0) remoteAudio.srcObject = null;
       clearPeerRecovery(peerId);
       iceRestartAttempts.delete(peerId);
       updateAudioStatus();

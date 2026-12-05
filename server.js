@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
 
-const MAX_ROOM_SIZE = 2;
+const MAX_ROOM_SIZE = 4;
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
@@ -101,13 +101,11 @@ wss.on('connection', (socket) => {
         oldSocket.peerId = null;
         oldSocket.clientId = null;
         if (oldSocket.readyState === WebSocket.OPEN) oldSocket.close(4001, 'Replaced by reconnect');
-      } else {
-        socket.peerId = clientId;
-      }
+      } else socket.peerId = randomUUID();
 
       if (!resumed && room.size >= MAX_ROOM_SIZE) {
         if (room.size === 0) rooms.delete(roomCode);
-        return send(socket, { type: 'error', message: 'This room is full (maximum 2 people).' });
+        return send(socket, { type: 'error', message: `This room is full (maximum ${MAX_ROOM_SIZE} people).` });
       }
 
       socket.displayName = sanitizeDisplayName(message.name);
