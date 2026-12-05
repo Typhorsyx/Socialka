@@ -58,6 +58,7 @@ const modeError = document.querySelector('#mode-error');
 const statsLine = document.querySelector('#audio-stats');
 const dropoutStatsLine = document.querySelector('#dropout-stats');
 const phoneCallHint = document.querySelector('#phone-call-hint');
+const backgroundStatus = document.querySelector('#background-status');
 const audioSettings = document.querySelector('#audio-settings');
 const settingsClose = document.querySelector('#settings-close');
 const microphoneSelect = document.querySelector('#microphone-select');
@@ -133,6 +134,9 @@ let microphonePermissionGranted = false;
 let recoveringMicrophone = false;
 let microphoneRecoveryPromise = null;
 let wakeLockSentinel = null;
+let keepAliveAudio = null;
+let keepAliveObjectUrl = '';
+let mediaSessionActive = false;
 let audioContext = null;
 let speakingTimer = null;
 let audioLost = false;
@@ -227,6 +231,121 @@ function renderParticipants() {
     participantCards.set(id, { card, avatar });
     if (participant.speaking && !(participant.isLocal && participant.muted)) avatar.classList.add('is-speaking');
   }
+  updateMediaSessionMetadata();
+}
+
+function updateBackgroundStatus() {
+  if (!backgroundStatus) return;
+  const sessionOn = Boolean(mediaSessionActive && 'mediaSession' in navigator);
+  const keepAliveOn = Boolean(keepAliveAudio && !keepAliveAudio.paused && !keepAliveAudio.ended);
+  backgroundStatus.textContent = `Background: Media Session ${sessionOn ? 'on' : 'off'} · keep-alive ${keepAliveOn ? 'on' : 'off'}`;
+}
+
+function updateMediaSessionMetadata() {
+  if (!roomCode || !('mediaSession' in navigator)) return;
+  try {
+    if (typeof MediaMetadata !== 'function') return;
+    const session = navigator.mediaSession;
+    session.metadata = new MediaMetadata({
+      title: 'Socialka call',
+      artist: `${roomCode} · ${participants.size || 1} participants`,
+      artwork: [
+        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }
+      ]
+    });
+    session.playbackState = 'playing';
+    mediaSessionActive = true;
+  } catch (error) {
+    mediaSessionActive = false;
+    logPc(`media session metadata failed error=${error?.message || 'unavailable'}`);
+  }
+  registerMediaSessionActions();
+  updateBackgroundStatus();
+}
+
+function registerMediaSessionActions() {
+  if (!('mediaSession' in navigator)) return;
+  const session = navigator.mediaSession;
+  try { session.setActionHandler('pause', () => setMicrophoneMuted(true)); } catch { /* Action support varies by browser. */ }
+  try { session.setActionHandler('play', () => setMicrophoneMuted(false)); } catch { /* Action support varies by browser. */ }
+  try { session.setActionHandler('hangup', () => { void finishCall(); }); } catch { /* Action support varies by browser. */ }
+}
+
+function clearMediaSession() {
+  mediaSessionActive = false;
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+    } catch { /* Media Session may be partially implemented. */ }
+    for (const action of ['pause', 'play', 'hangup']) {
+      try { navigator.mediaSession.setActionHandler(action, null); } catch { /* Some browsers reject unsupported handlers. */ }
+    }
+  }
+  updateBackgroundStatus();
+}
+
+function makeSilentWavUrl() {
+  const sampleRate = 48000;
+  const sampleCount = sampleRate;
+  const dataSize = sampleCount * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const write = (offset, value) => { for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i)); };
+  write(0, 'RIFF'); view.setUint32(4, 36 + dataSize, true); write(8, 'WAVE');
+  write(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  write(36, 'data'); view.setUint32(40, dataSize, true);
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
+function startKeepAliveAudio() {
+  if (!keepAliveAudio) {
+    try {
+      keepAliveObjectUrl = makeSilentWavUrl();
+      keepAliveAudio = document.createElement('audio');
+      keepAliveAudio.src = keepAliveObjectUrl;
+      keepAliveAudio.loop = true;
+      keepAliveAudio.preload = 'auto';
+      keepAliveAudio.playsInline = true;
+      keepAliveAudio.setAttribute('aria-hidden', 'true');
+      keepAliveAudio.style.display = 'none';
+      keepAliveAudio.addEventListener('play', updateBackgroundStatus);
+      keepAliveAudio.addEventListener('pause', updateBackgroundStatus);
+      document.body.append(keepAliveAudio);
+    } catch (error) {
+      logPc(`keep-alive setup failed error=${error?.message || 'unavailable'}`);
+      stopKeepAliveAudio();
+      return;
+    }
+  }
+  try {
+    const result = keepAliveAudio.play();
+    if (result?.catch) result.catch((error) => {
+      logPc(`keep-alive play failed error=${error?.message || 'unavailable'}`);
+      updateBackgroundStatus();
+    });
+    updateBackgroundStatus();
+    logPc('keep-alive audio play requested');
+  } catch (error) {
+    logPc(`keep-alive play failed error=${error?.message || 'unavailable'}`);
+    updateBackgroundStatus();
+  }
+}
+
+function stopKeepAliveAudio() {
+  if (keepAliveAudio) {
+    try { keepAliveAudio.pause(); keepAliveAudio.removeAttribute('src'); keepAliveAudio.load(); } catch { /* Cleanup is best effort. */ }
+    keepAliveAudio.remove();
+    keepAliveAudio = null;
+  }
+  if (keepAliveObjectUrl) {
+    try { URL.revokeObjectURL(keepAliveObjectUrl); } catch { /* Object URL cleanup is best effort. */ }
+    keepAliveObjectUrl = '';
+  }
+  updateBackgroundStatus();
 }
 
 function updateParticipantCountAndSpeaking(id, speaking) {
@@ -247,6 +366,22 @@ function updateLocalParticipant() {
   if (participant.muted) participant.speaking = false;
   renderParticipants();
   if (participant.muted) updateParticipantCountAndSpeaking(id, false);
+}
+
+function setMicrophoneMuted(muted) {
+  if (!localStream) return;
+  localStream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+  muteButton.setAttribute('aria-pressed', String(muted));
+  muteButton.textContent = muted ? 'Unmute' : 'Mute';
+  updateLocalParticipant();
+  const localEntry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
+  if (localEntry && !muted) updateParticipantCountAndSpeaking(localEntry[0], false);
+}
+
+function toggleMicrophoneMute() {
+  if (!localStream) return;
+  const muted = localStream.getAudioTracks().every((track) => !track.enabled);
+  setMicrophoneMuted(!muted);
 }
 
 async function resumeSharedAudioContext() {
@@ -428,14 +563,14 @@ async function captureAudio(mode, deviceId = selectedMicrophoneId, allowDefaultF
 }
 
 function watchMicrophoneTrack(track) {
-  const check = (eventName) => {
+  const logTrackEvent = (eventName) => {
     if (localStream?.getAudioTracks()[0] !== track || manuallyLeaving) return;
     logPc(`local microphone ${eventName} readyState=${track.readyState} muted=${track.muted}`);
     void checkLocalTrackHealth(`track ${eventName}`, track);
   };
-  track.addEventListener('ended', () => check('ended'));
-  track.addEventListener('mute', () => setTimeout(() => check('mute'), 250));
-  track.addEventListener('unmute', () => logPc('local microphone unmute'));
+  track.addEventListener('ended', () => logTrackEvent('ended'));
+  track.addEventListener('mute', () => logTrackEvent('mute'));
+  track.addEventListener('unmute', () => logTrackEvent('unmute'));
 }
 
 function logLocalTrackSettings(reason) {
@@ -812,6 +947,8 @@ async function releaseWakeLock() {
 function handlePageResume(source) {
   if (!roomCode || manuallyLeaving) return;
   logPc(`page resumed event=${source}`);
+  void resumeSharedAudioContext();
+  startKeepAliveAudio();
   void acquireWakeLock();
   void checkLocalTrackHealth(source);
   if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
@@ -823,6 +960,17 @@ function handlePageResume(source) {
       if (!peerRecoveryTimers.has(peerId)) schedulePeerRecovery(peerId, connection, connection.connectionState);
     }
   }
+}
+
+function logLifecycleState(eventName) {
+  const track = localStream?.getAudioTracks()[0];
+  const trackState = track
+    ? `track=${track.readyState} muted=${track.muted} enabled=${track.enabled}`
+    : 'track=none';
+  const wakeState = !wakeLockSentinel ? 'none' : (wakeLockSentinel.released ? 'released' : 'held');
+  const contextState = audioContext?.state || 'none';
+  const keepAliveState = !keepAliveAudio ? 'none' : (keepAliveAudio.paused ? 'paused' : 'playing');
+  logPc(`lifecycle event=${eventName} visibility=${document.visibilityState} ${trackState} wakeLock=${wakeState} audioContext=${contextState} keepAlive=${keepAliveState}`);
 }
 
 function setupPhoneCallHint() {
@@ -1275,7 +1423,7 @@ async function updateAudioStats() {
   } catch { /* Browsers may reject getStats; keep the UI quiet. */ }
 }
 
-async function resetCallState({ notifyServer = true, showJoinScreen = true } = {}) {
+async function resetCallState({ notifyServer = true, showJoinScreen = true, preserveKeepAlive = false } = {}) {
   manuallyLeaving = true;
   reconnectAttempt = 0;
   socketOpenedAt = 0;
@@ -1292,6 +1440,8 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true } = {
   clearInterval(dropoutStatsTimer);
   dropoutStatsTimer = null;
   void releaseWakeLock();
+  clearMediaSession();
+  if (!preserveKeepAlive) stopKeepAliveAudio();
   if (notifyServer && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' });
   if (socket) {
     const oldSocket = socket;
@@ -1355,6 +1505,8 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
   rejoinButton.hidden = true;
   setServerStatus('Connecting');
   setAudioStatus('Connecting', 'connecting');
+  updateMediaSessionMetadata();
+  startKeepAliveAudio();
   void resumeSharedAudioContext();
   try {
     const currentTrack = localStream?.getAudioTracks()[0];
@@ -1403,6 +1555,8 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
       joinButton.disabled = false;
       joinStatus.textContent = message;
       manuallyLeaving = true;
+      clearMediaSession();
+      stopKeepAliveAudio();
     }
     return false;
   }
@@ -1413,7 +1567,7 @@ async function rejoinCall() {
   const previousName = localDisplayName;
   rejoinButton.disabled = true;
   void resumeSharedAudioContext();
-  await resetCallState({ notifyServer: true, showJoinScreen: false });
+  await resetCallState({ notifyServer: true, showJoinScreen: false, preserveKeepAlive: true });
   roomInput.value = previousRoom;
   activeRoom.textContent = previousRoom;
   joinScreen.hidden = true;
@@ -1431,24 +1585,16 @@ joinForm.addEventListener('submit', async (event) => {
   if (!targetRoom) return;
   joinStatus.textContent = '';
   joinButton.disabled = true;
+  startKeepAliveAudio();
   await startCall(targetRoom, localDisplayName);
 });
 
-muteButton.addEventListener('click', () => {
-  if (!localStream) return;
-  const muted = localStream.getAudioTracks().every((track) => !track.enabled);
-  localStream.getAudioTracks().forEach((track) => { track.enabled = muted; });
-  muteButton.setAttribute('aria-pressed', String(!muted));
-  muteButton.textContent = muted ? 'Mute' : 'Unmute';
-  updateLocalParticipant();
-  const localEntry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
-  if (localEntry && !muted) updateParticipantCountAndSpeaking(localEntry[0], false);
-});
+muteButton.addEventListener('click', toggleMicrophoneMute);
 
 displayNameInput.addEventListener('input', saveDisplayName);
 
 leaveButton.addEventListener('click', () => finishCall());
-rejoinButton.addEventListener('click', () => { void rejoinCall(); });
+rejoinButton.addEventListener('click', () => { startKeepAliveAudio(); void rejoinCall(); });
 debugToggle.addEventListener('click', () => {
   debugPanel.hidden = !debugPanel.hidden;
   debugToggle.setAttribute('aria-expanded', String(!debugPanel.hidden));
@@ -1482,9 +1628,19 @@ for (const button of playbackBufferButtons) {
   button.addEventListener('click', () => selectPlaybackBuffer(button.dataset.playbackBuffer));
 }
 document.addEventListener('visibilitychange', () => {
+  logLifecycleState('visibilitychange');
   if (document.visibilityState === 'visible') handlePageResume('visibilitychange');
 });
-window.addEventListener('pageshow', () => handlePageResume('pageshow'));
+window.addEventListener('pagehide', () => logLifecycleState('pagehide'));
+window.addEventListener('pageshow', () => {
+  logLifecycleState('pageshow');
+  handlePageResume('pageshow');
+});
+document.addEventListener('freeze', () => logLifecycleState('freeze'));
+document.addEventListener('resume', () => {
+  logLifecycleState('resume');
+  handlePageResume('resume');
+});
 setupPhoneCallHint();
 updateModeUI();
 updatePlaybackBufferUI();

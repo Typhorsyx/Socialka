@@ -82,6 +82,7 @@ button:disabled { cursor: wait; opacity: .65; }
 .status-dot.failed { background: #ed7777; box-shadow: 0 0 12px #ed777766; }
 .status-dot.waiting { background: #9ba3b4; box-shadow: none; }
 .call-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 24px; }
+.background-status { margin: 7px 0 0; color: var(--muted); text-align: center; font-size: 10px; font-variant-numeric: tabular-nums; }
 .phone-call-hint { margin: 10px 0 0; color: var(--muted); text-align: center; font-size: 11px; line-height: 1.45; }
 .rejoin-button { width: 100%; margin-top: 12px; border: 1px solid #6d4549; background: #4a292e; color: #ffe1e1; }
 .debug-toggle { width: 100%; min-height: 40px; margin-top: 12px; border: 1px solid #394452; background: #202733; color: #cbd2dc; font-size: 13px; }

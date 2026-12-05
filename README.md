@@ -41,6 +41,10 @@ The signaling server and browser exchange heartbeats and reconnect with backoff 
 
 During calls, Socialka requests a screen wake lock where the browser supports it and checks microphone health when the page returns to the foreground. **Audio settings** includes a playback buffer choice (Low latency, Balanced or Stable) on browsers that support receiver jitter-buffer targets. The Debug panel also reports inbound packet loss, jitter, buffering and concealment, plus outbound Opus settings and bitrate, to help diagnose audio dropouts.
 
+## Background behavior
+
+In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and starts a separate silent keep-alive audio element from the Join action. The app logs page visibility and local microphone state and retries audio recovery when it returns to the foreground. Background calling remains subject to browser and operating-system limits: iOS suspends the microphone when the app is backgrounded or the screen locks, and Android PWA playback does not guarantee that the app stays active. A Capacitor foreground service is planned for stage 5.
+
 ## Notes
 
 - Rooms currently allow up to two participants.
