@@ -1,3 +1,6 @@
+// Bumped for the Stage 7 room creation and settings client.
+const CACHE_VERSION = 'socialka-stage-7';
+
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });

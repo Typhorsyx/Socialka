@@ -22,19 +22,38 @@
     <section id="join-screen" class="panel" aria-labelledby="join-title">
       <p class="eyebrow">PRIVATE VOICE ROOM</p>
       <h1 id="join-title">Talk, simply.</h1>
-      <p class="intro">Enter a room code to start a voice call.</p>
+      <p class="intro">Create a private room or join by code.</p>
       <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
       <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
         <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
         <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false">High quality</button>
       </div>
       <p class="mode-hint" data-mode-hint hidden>Use headphones: echo cancellation is off.</p>
+      <label for="display-name">Your name</label>
+      <input id="display-name" name="display-name" type="text" autocomplete="name" maxlength="20" placeholder="Your name (optional)">
+      <div class="room-actions">
+        <button id="show-join-form" class="secondary-button room-action" type="button" aria-pressed="true">Join room</button>
+        <button id="show-create-form" class="secondary-button room-action" type="button" aria-pressed="false">Create room</button>
+      </div>
       <form id="join-form">
-        <label for="display-name">Your name</label>
-        <input id="display-name" name="display-name" type="text" autocomplete="name" maxlength="20" placeholder="Your name (optional)">
         <label for="room-code">Room code</label>
-        <input id="room-code" name="room-code" type="text" autocomplete="off" autocapitalize="none" maxlength="64" placeholder="e.g. sunday-coffee" required>
+        <input id="room-code" name="room-code" type="text" autocomplete="off" autocapitalize="characters" maxlength="64" placeholder="e.g. 7KQ3HZ" required>
+        <div id="join-password-field" class="room-password-field" hidden>
+          <label for="join-password">Room password</label>
+          <input id="join-password" name="join-password" type="password" autocomplete="current-password" maxlength="128">
+        </div>
         <button id="join-button" class="primary-button" type="submit">Join room</button>
+      </form>
+      <form id="create-form" hidden>
+        <label for="create-room-name">Room name <span class="optional-label">optional</span></label>
+        <input id="create-room-name" type="text" maxlength="40" placeholder="Room name">
+        <label for="create-room-limit">Participant limit</label>
+        <select id="create-room-limit"><option value="4" selected>4 participants</option><option value="3">3 participants</option><option value="2">2 participants</option></select>
+        <label for="create-room-password">Password <span class="optional-label">optional</span></label>
+        <input id="create-room-password" type="password" autocomplete="new-password" maxlength="128" placeholder="No password">
+        <label for="create-default-mode">Default audio mode</label>
+        <select id="create-default-mode"><option value="voice">Voice</option><option value="highQuality">High quality</option></select>
+        <button id="create-button" class="primary-button" type="submit">Create room</button>
       </form>
       <p id="join-status" class="message" role="status" aria-live="polite"></p>
     </section>
@@ -43,9 +62,15 @@
       <p class="eyebrow">VOICE ROOM</p>
       <h1 id="call-title">In the call</h1>
       <div class="call-room-header">
-        <p class="room-label">Room <strong id="active-room"></strong></p>
+        <p class="room-label"><span id="active-room-name"></span><small>Code <strong id="active-room"></strong></small></p>
         <span id="participant-count" class="participant-count">1 participant</span>
       </div>
+      <div class="invite-actions">
+        <button id="copy-room-code" class="small-action" type="button">Copy code</button>
+        <button id="copy-invite-link" class="small-action" type="button">Copy invite link</button>
+      </div>
+      <button id="room-settings-button" class="settings-button room-settings-button" type="button">Room settings</button>
+      <p id="room-toast" class="room-toast" role="status" aria-live="polite"></p>
       <h2 class="participants-heading">Participants</h2>
       <div id="participants-list" class="participants-list" aria-label="Participants"></div>
       <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
@@ -113,6 +138,32 @@
           </div>
         </div>
         <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+      </section>
+    </div>
+    <div id="room-settings-panel" class="settings-overlay" hidden>
+      <div class="settings-backdrop" data-close-room-settings></div>
+      <section class="settings-sheet room-settings-sheet" role="dialog" aria-modal="true" aria-labelledby="room-settings-title">
+        <div class="settings-heading">
+          <h2 id="room-settings-title">Room settings</h2>
+          <button id="room-settings-close" class="settings-close" type="button" aria-label="Close room settings">×</button>
+        </div>
+        <div id="room-settings-readonly" class="room-readonly" hidden></div>
+        <div id="host-room-settings" hidden>
+          <label for="room-settings-name">Room name</label>
+          <input id="room-settings-name" type="text" maxlength="40">
+          <label for="room-settings-limit">Participant limit</label>
+          <select id="room-settings-limit"><option value="2">2 participants</option><option value="3">3 participants</option><option value="4">4 participants</option></select>
+          <label for="room-settings-mode">Default audio mode</label>
+          <select id="room-settings-mode"><option value="voice">Voice</option><option value="highQuality">High quality</option></select>
+          <label for="room-settings-password">Set or change password</label>
+          <input id="room-settings-password" type="password" autocomplete="new-password" maxlength="128" placeholder="Leave blank to keep current password">
+          <label class="check-row"><input id="remove-room-password" type="checkbox"> Remove room password</label>
+          <label class="check-row"><input id="room-locked" type="checkbox"> Lock room (prevent new participants)</label>
+          <button id="save-room-settings" class="primary-button" type="button">Save changes</button>
+          <p id="room-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+        </div>
+        <h3 class="room-members-heading">Participants</h3>
+        <div id="room-settings-members" class="room-settings-members"></div>
       </section>
     </div>
     <footer>Calls are made directly between participants.</footer>

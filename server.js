@@ -1,20 +1,65 @@
 const path = require('path');
 const http = require('http');
-const { randomUUID } = require('crypto');
+const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
 
 const MAX_ROOM_SIZE = 4;
+const HOST_GRACE_MS = 30000;
+const PASSWORD_ATTEMPT_LIMIT = 5;
+const PASSWORD_COOLDOWN_MS = 30000;
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 const rooms = new Map();
 
 function sanitizeDisplayName(value) {
-  const cleaned = typeof value === 'string'
-    ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 20).join('').trim()
-    : '';
+  const cleaned = Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 20).join('').trim();
   return cleaned || `Guest ${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function normalizeRoomCode(value) {
+  return value.trim().toUpperCase();
+}
+
+function sanitizeRoomName(value, roomCode) {
+  const cleaned = Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 40).join('').trim();
+  return cleaned || `Room ${roomCode}`;
+}
+
+function makePasswordHash(password) {
+  const salt = randomBytes(16);
+  const hash = scryptSync(password, salt, 64);
+  return { salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+
+function verifyPassword(password, stored) {
+  if (!stored) return true;
+  const candidate = scryptSync(password, Buffer.from(stored.salt, 'hex'), 64);
+  return timingSafeEqual(candidate, Buffer.from(stored.hash, 'hex'));
+}
+
+function generateRoomCode() {
+  return Array.from({ length: 6 }, () => ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)]).join('');
+}
+
+function onlineMembers(room) {
+  return Array.from(room.members.values()).filter((member) => member.socket?.readyState === WebSocket.OPEN);
+}
+
+function publicRoomSettings(room) {
+  const host = room.members.get(room.hostId);
+  return {
+    name: room.name,
+    maxParticipants: room.maxParticipants,
+    hasPassword: Boolean(room.password),
+    locked: room.locked,
+    defaultMode: room.defaultMode,
+    hostId: room.hostId,
+    hostName: host?.name || 'Host',
+    participantCount: onlineMembers(room).length
+  };
 }
 
 app.get('/sw.js', (_req, res) => {
@@ -24,6 +69,13 @@ app.get('/sw.js', (_req, res) => {
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json').sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
 });
+app.get('/api/rooms/:code', (req, res) => {
+  const roomCode = normalizeRoomCode(req.params.code || '');
+  const room = rooms.get(roomCode);
+  res.set('Cache-Control', 'no-store');
+  if (!room) return res.status(404).json({ error: 'Room not found.' });
+  res.json({ roomCode, settings: publicRoomSettings(room) });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (_req, res) => res.type('text').send('ok'));
 
@@ -31,18 +83,329 @@ function send(socket, message) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
-function removeFromRoom(socket, reason = 'disconnect') {
+function broadcastRoomSettings(room, summary = '', changedBy = null) {
+  const message = { type: 'room-settings', settings: publicRoomSettings(room), summary, changedBy };
+  for (const member of onlineMembers(room)) send(member.socket, message);
+}
+
+function transferHostIfNeeded(room) {
+  if (room.hostId && room.members.has(room.hostId)) return '';
+  const members = Array.from(room.members.values());
+  const nextHost = members.find((member) => member.socket?.readyState === WebSocket.OPEN) || members[0];
+  room.hostId = nextHost?.peerId || null;
+  return nextHost ? `Host role passed to ${nextHost.name}.` : '';
+}
+
+function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}) {
+  const member = room.members.get(peerId);
+  if (!member) return;
+  clearTimeout(member.disconnectTimer);
+  room.members.delete(peerId);
+  if (member.socket) {
+    member.socket.roomCode = null;
+    member.socket.peerId = null;
+    member.socket.clientId = null;
+  }
+  if (notify) {
+    for (const peer of onlineMembers(room)) send(peer.socket, { type: 'peer-left', peerId, reason });
+  }
+  if (room.members.size === 0) {
+    rooms.delete(room.code);
+    return;
+  }
+  const hostSummary = transferHostIfNeeded(room);
+  broadcastRoomSettings(room, hostSummary);
+}
+
+function removeFromRoom(socket, reason = 'leave') {
   if (!socket.roomCode || !socket.peerId) return;
   const room = rooms.get(socket.roomCode);
-  if (room) {
-    if (room.get(socket.peerId) === socket) {
-      room.delete(socket.peerId);
-      for (const peer of room.values()) send(peer, { type: 'peer-left', peerId: socket.peerId, reason });
-      if (room.size === 0) rooms.delete(socket.roomCode);
-    }
-  }
+  if (room?.members.get(socket.peerId)?.socket === socket) removeRoomMember(room, socket.peerId, reason);
   socket.roomCode = null;
   socket.peerId = null;
+  socket.clientId = null;
+}
+
+function markDisconnected(socket) {
+  if (!socket.roomCode || !socket.peerId) return;
+  const room = rooms.get(socket.roomCode);
+  const member = room?.members.get(socket.peerId);
+  if (!room || !member || member.socket !== socket) return;
+  member.socket = null;
+  member.disconnectedAt = Date.now();
+  socket.roomCode = null;
+  socket.peerId = null;
+  socket.clientId = null;
+  for (const peer of onlineMembers(room)) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'disconnect' });
+  broadcastRoomSettings(room);
+  clearTimeout(member.disconnectTimer);
+  member.disconnectTimer = setTimeout(() => {
+    const current = room.members.get(member.peerId);
+    if (current !== member || current.socket || Date.now() - current.disconnectedAt < HOST_GRACE_MS) return;
+    removeRoomMember(room, member.peerId, 'disconnect-expired', { notify: false });
+  }, HOST_GRACE_MS);
+  member.disconnectTimer.unref?.();
+}
+
+function socketMember(socket) {
+  if (!socket.roomCode || !socket.peerId) return null;
+  const room = rooms.get(socket.roomCode);
+  const member = room?.members.get(socket.peerId);
+  return room && member?.socket === socket ? { room, member } : null;
+}
+
+function createRoomRecord(code, options, hostId) {
+  return {
+    code,
+    name: sanitizeRoomName(options.name, code),
+    maxParticipants: options.maxParticipants,
+    password: options.password ? makePasswordHash(options.password) : null,
+    locked: false,
+    defaultMode: options.defaultMode,
+    hostId,
+    members: new Map()
+  };
+}
+
+function joinMessage(room, member, peers, resumed, created = false) {
+  return {
+    type: created ? 'created' : 'joined',
+    roomCode: room.code,
+    peerId: member.peerId,
+    name: member.name,
+    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name })),
+    firstPeerId: room.members.keys().next().value || member.peerId,
+    resumed,
+    settings: publicRoomSettings(room)
+  };
+}
+
+function validateMemberInput(message) {
+  if (message.name !== undefined && typeof message.name !== 'string') return 'Your name must be text.';
+  if (message.password !== undefined && typeof message.password !== 'string') return 'Password must be text.';
+  if (typeof message.password === 'string' && message.password.trim().length > 128) return 'Password must be 128 characters or fewer.';
+  return '';
+}
+
+function ensureClientId(socket, message) {
+  const supplied = typeof message.clientId === 'string' ? message.clientId.trim() : '';
+  socket.clientId = supplied && supplied.length <= 128 ? supplied : randomUUID();
+}
+
+function handleCreateRoom(socket, message) {
+  if (socket.roomCode) return send(socket, { type: 'error', code: 'invalid-input', message: 'Leave the current room before creating another.' });
+  const memberError = validateMemberInput(message);
+  if (memberError) return send(socket, { type: 'error', code: 'invalid-input', message: memberError });
+  if (message.name !== undefined && typeof message.name !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Room name must be text.' });
+  if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) {
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be 2, 3 or 4.' });
+  }
+  if (typeof message.defaultMode !== 'string' || !['voice', 'highQuality'].includes(message.defaultMode)) {
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose Voice or High quality as the default audio mode.' });
+  }
+  if (message.roomName !== undefined && (typeof message.roomName !== 'string' || message.roomName.trim().length > 40)) {
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Room name must be text and 40 characters or fewer.' });
+  }
+
+  ensureClientId(socket, message);
+  const priorRoom = Array.from(rooms.values()).find((candidate) => Array.from(candidate.members.values()).some((member) => member.clientId === socket.clientId));
+  const priorMember = priorRoom && Array.from(priorRoom.members.values()).find((member) => member.clientId === socket.clientId);
+  if (priorRoom && priorMember && (!priorMember.disconnectedAt || Date.now() - priorMember.disconnectedAt < HOST_GRACE_MS)) {
+    if (priorMember.socket && priorMember.socket !== socket) {
+      priorMember.socket.roomCode = null;
+      priorMember.socket.peerId = null;
+      priorMember.socket.clientId = null;
+      priorMember.socket.close(4001, 'Replaced by reconnect');
+    }
+    clearTimeout(priorMember.disconnectTimer);
+    priorMember.socket = socket;
+    priorMember.disconnectedAt = null;
+    socket.peerId = priorMember.peerId;
+    socket.roomCode = priorRoom.code;
+    socket.displayName = priorMember.name;
+    const peers = onlineMembers(priorRoom).filter((peer) => peer.peerId !== priorMember.peerId);
+    send(socket, joinMessage(priorRoom, priorMember, peers, true, true));
+    broadcastRoomSettings(priorRoom);
+    return;
+  }
+
+  let code = generateRoomCode();
+  while (rooms.has(code)) code = generateRoomCode();
+  socket.peerId = randomUUID();
+  socket.displayName = sanitizeDisplayName(message.name || '');
+  const password = typeof message.password === 'string' ? message.password.trim() : '';
+  const room = createRoomRecord(code, {
+    name: message.roomName === undefined ? '' : message.roomName,
+    maxParticipants: message.maxParticipants,
+    password,
+    defaultMode: message.defaultMode
+  }, socket.peerId);
+
+  const member = {
+    peerId: socket.peerId,
+    clientId: socket.clientId,
+    name: socket.displayName,
+    socket,
+    joinedAt: Date.now(),
+    disconnectedAt: null,
+    disconnectTimer: null
+  };
+  room.members.set(member.peerId, member);
+  rooms.set(code, room);
+  socket.roomCode = code;
+  send(socket, joinMessage(room, member, [], false, true));
+  console.log(`[room] create ${code} ${String(socket.peerId).slice(0, 12)}`);
+}
+
+function handleJoinRoom(socket, message) {
+  const memberError = validateMemberInput(message);
+  if (memberError) return send(socket, { type: 'error', code: 'invalid-input', message: memberError });
+  const rawCode = typeof message.roomCode === 'string' ? message.roomCode.trim() : '';
+  if (!rawCode || rawCode.length > 64) return send(socket, { type: 'error', code: 'invalid-input', message: 'Enter a room code (up to 64 characters).' });
+  const roomCode = normalizeRoomCode(rawCode);
+  if (socket.roomCode === roomCode) return;
+  let room = rooms.get(roomCode);
+  if (!room) return send(socket, { type: 'error', code: 'room-not-found', message: 'Room not found.' });
+
+  ensureClientId(socket, message);
+  let existingMember = Array.from(room.members.values()).find((member) => member.clientId === socket.clientId);
+  if (existingMember?.disconnectedAt && Date.now() - existingMember.disconnectedAt >= HOST_GRACE_MS) {
+    removeRoomMember(room, existingMember.peerId, 'disconnect-expired', { notify: false });
+    room = rooms.get(roomCode);
+    existingMember = room ? Array.from(room.members.values()).find((member) => member.clientId === socket.clientId) : null;
+    if (!room) return send(socket, { type: 'error', code: 'room-not-found', message: 'Room not found.' });
+  }
+
+  const resumed = Boolean(existingMember);
+  const wasDisconnected = Boolean(existingMember && !existingMember.socket);
+  if (!resumed) {
+    if (room.locked) return send(socket, { type: 'error', code: 'room-locked', message: 'This room is locked. Nobody new can join right now.' });
+    if (room.members.size >= room.maxParticipants) return send(socket, { type: 'error', code: 'room-full', message: `This room is full (maximum ${room.maxParticipants} people).` });
+    if (room.password) {
+      if (Date.now() < socket.passwordBlockedUntil) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords. Wait 30 seconds before trying again.' });
+      const password = typeof message.password === 'string' ? message.password.trim() : '';
+      if (!password || !verifyPassword(password, room.password)) {
+        socket.failedPasswordAttempts += 1;
+        if (socket.failedPasswordAttempts >= PASSWORD_ATTEMPT_LIMIT) socket.passwordBlockedUntil = Date.now() + PASSWORD_COOLDOWN_MS;
+        return send(socket, { type: 'error', code: password ? 'wrong-password' : 'password-required', message: password ? 'Wrong password.' : 'This room requires a password.' });
+      }
+    }
+  } else if (existingMember.socket && existingMember.socket !== socket) {
+    const oldSocket = existingMember.socket;
+    oldSocket.roomCode = null;
+    oldSocket.peerId = null;
+    oldSocket.clientId = null;
+    oldSocket.close(4001, 'Replaced by reconnect');
+  }
+
+  const clientId = socket.clientId;
+  if (socket.roomCode) removeFromRoom(socket, 'leave');
+  socket.clientId = clientId;
+  room = rooms.get(roomCode);
+  if (!room) return send(socket, { type: 'error', code: 'room-not-found', message: 'Room not found.' });
+
+  let member = existingMember;
+  if (resumed) {
+    clearTimeout(member.disconnectTimer);
+    member.socket = socket;
+    member.disconnectedAt = null;
+    member.name = sanitizeDisplayName(message.name || member.name);
+    socket.peerId = member.peerId;
+  } else {
+    socket.peerId = randomUUID();
+    member = {
+      peerId: socket.peerId,
+      clientId: socket.clientId,
+      name: sanitizeDisplayName(message.name || ''),
+      socket,
+      joinedAt: Date.now(),
+      disconnectedAt: null,
+      disconnectTimer: null
+    };
+    room.members.set(member.peerId, member);
+    if (!room.hostId) room.hostId = member.peerId;
+  }
+  socket.displayName = member.name;
+  socket.roomCode = roomCode;
+  socket.passwordBlockedUntil = 0;
+  socket.failedPasswordAttempts = 0;
+  const peers = onlineMembers(room).filter((peer) => peer.peerId !== member.peerId);
+  send(socket, joinMessage(room, member, peers, resumed));
+  if (!resumed) {
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value });
+  } else if (wasDisconnected && peers.length) {
+    // Peers may have discarded an old connection while this session was away.
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value, resumed: true });
+  }
+  broadcastRoomSettings(room);
+  console.log(`[room] join ${roomCode} ${String(member.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
+}
+
+function handleRoomSettings(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before changing settings.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can change settings.' });
+  if (Object.hasOwn(message, 'password') && (typeof message.password !== 'string' || message.password.trim().length > 128)) {
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be text and 128 characters or fewer.' });
+  }
+
+  const next = {};
+  if (Object.hasOwn(message, 'name')) {
+    if (typeof message.name !== 'string' || message.name.trim().length > 40) return send(socket, { type: 'error', code: 'invalid-input', message: 'Room name must be text and 40 characters or fewer.' });
+    next.name = sanitizeRoomName(message.name, room.code);
+  }
+  if (Object.hasOwn(message, 'maxParticipants')) {
+    if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be 2, 3 or 4.' });
+    if (message.maxParticipants < room.members.size) return send(socket, { type: 'error', code: 'limit-too-small', message: `The limit cannot be lower than the current ${room.members.size} participants.` });
+    next.maxParticipants = message.maxParticipants;
+  }
+  if (Object.hasOwn(message, 'locked')) {
+    if (typeof message.locked !== 'boolean') return send(socket, { type: 'error', code: 'invalid-input', message: 'Room lock must be true or false.' });
+    next.locked = message.locked;
+  }
+  if (Object.hasOwn(message, 'defaultMode')) {
+    if (typeof message.defaultMode !== 'string' || !['voice', 'highQuality'].includes(message.defaultMode)) return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose Voice or High quality as the default audio mode.' });
+    next.defaultMode = message.defaultMode;
+  }
+  let nextPassword = room.password;
+  if (Object.hasOwn(message, 'passwordAction')) {
+    if (!['keep', 'set', 'remove'].includes(message.passwordAction)) return send(socket, { type: 'error', code: 'invalid-input', message: 'Invalid password action.' });
+    if (message.passwordAction === 'remove') nextPassword = null;
+    if (message.passwordAction === 'set') {
+      if (typeof message.password !== 'string' || !message.password.trim() || message.password.trim().length > 128) return send(socket, { type: 'error', code: 'invalid-input', message: 'Enter a password of 1 to 128 characters.' });
+      nextPassword = makePasswordHash(message.password.trim());
+    }
+    if (message.passwordAction === 'keep' && Object.hasOwn(message, 'password') && typeof message.password !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be text.' });
+  }
+
+  const summaries = [];
+  if (next.name !== undefined && next.name !== room.name) { room.name = next.name; summaries.push('Host changed the room name.'); }
+  if (next.maxParticipants !== undefined && next.maxParticipants !== room.maxParticipants) { room.maxParticipants = next.maxParticipants; summaries.push(`Host changed the room limit to ${next.maxParticipants}.`); }
+  if (next.locked !== undefined && next.locked !== room.locked) { room.locked = next.locked; summaries.push(`Host ${room.locked ? 'locked' : 'unlocked'} the room.`); }
+  if (next.defaultMode !== undefined && next.defaultMode !== room.defaultMode) { room.defaultMode = next.defaultMode; summaries.push(`Host changed the default audio mode to ${next.defaultMode === 'voice' ? 'Voice' : 'High quality'}.`); }
+  if (nextPassword !== room.password) {
+    room.password = nextPassword;
+    summaries.push(room.password ? 'Host changed the room password.' : 'Host removed the room password.');
+  }
+  if (!summaries.length) summaries.push('Room settings saved.');
+  console.log(`[room] settings ${room.code} ${String(member.peerId).slice(0, 12)} ${summaries.join(' ')}`);
+  broadcastRoomSettings(room, summaries.join(' '), member.peerId);
+}
+
+function handleKick(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before removing participants.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can remove participants.' });
+  const targetId = typeof message.target === 'string' ? message.target : '';
+  const target = room.members.get(targetId);
+  if (!targetId || targetId === member.peerId || !target?.socket) return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose a connected participant to remove.' });
+  send(target.socket, { type: 'kicked', message: 'The host removed you from this room.' });
+  const targetSocket = target.socket;
+  removeRoomMember(room, targetId, 'kick');
+  targetSocket.close(4003, 'Removed by host');
+  console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
 }
 
 wss.on('connection', (socket) => {
@@ -50,6 +413,8 @@ wss.on('connection', (socket) => {
   socket.roomCode = null;
   socket.clientId = null;
   socket.isAlive = true;
+  socket.failedPasswordAttempts = 0;
+  socket.passwordBlockedUntil = 0;
   socket.on('pong', () => { socket.isAlive = true; });
 
   socket.on('message', (raw) => {
@@ -72,68 +437,22 @@ wss.on('connection', (socket) => {
       socket.isAlive = true;
       return;
     }
-
-    if (message.type === 'join') {
-      const roomCode = typeof message.roomCode === 'string' ? message.roomCode.trim() : '';
-      if (!roomCode || roomCode.length > 64) {
-        return send(socket, { type: 'error', message: 'Enter a room code (up to 64 characters).' });
-      }
-      if (socket.roomCode === roomCode) return;
-      removeFromRoom(socket, 'leave');
-
-      const suppliedClientId = typeof message.clientId === 'string' ? message.clientId.trim() : '';
-      const clientId = suppliedClientId && suppliedClientId.length <= 128
-        ? suppliedClientId
-        : randomUUID();
-      socket.clientId = clientId;
-
-      let room = rooms.get(roomCode);
-      if (!room) {
-        room = new Map();
-        rooms.set(roomCode, room);
-      }
-      const oldEntry = Array.from(room.entries()).find(([, peer]) => peer.clientId === clientId);
-      const resumed = Boolean(oldEntry);
-      if (resumed) {
-        const [oldPeerId, oldSocket] = oldEntry;
-        socket.peerId = oldPeerId;
-        oldSocket.roomCode = null;
-        oldSocket.peerId = null;
-        oldSocket.clientId = null;
-        if (oldSocket.readyState === WebSocket.OPEN) oldSocket.close(4001, 'Replaced by reconnect');
-      } else socket.peerId = randomUUID();
-
-      if (!resumed && room.size >= MAX_ROOM_SIZE) {
-        if (room.size === 0) rooms.delete(roomCode);
-        return send(socket, { type: 'error', message: `This room is full (maximum ${MAX_ROOM_SIZE} people).` });
-      }
-
-      socket.displayName = sanitizeDisplayName(message.name);
-      const existingPeers = Array.from(room, ([id, peer]) => ({ id, peerId: id, name: peer.displayName })).filter((peer) => peer.id !== socket.peerId);
-      const firstPeerId = room.keys().next().value || socket.peerId;
-      socket.roomCode = roomCode;
-      room.set(socket.peerId, socket);
-      const safeRoomCode = roomCode.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 64);
-      console.log(`[room] join ${safeRoomCode} ${String(socket.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
-      send(socket, { type: 'joined', peerId: socket.peerId, name: socket.displayName, peers: existingPeers, firstPeerId, resumed });
-      for (const [id, peer] of room) {
-        if (peer !== socket && !resumed) send(peer, { type: 'peer-joined', id: socket.peerId, peerId: socket.peerId, name: socket.displayName, firstPeerId });
-      }
-      return;
-    }
-
+    if (message.type === 'create-room') return handleCreateRoom(socket, message);
+    if (message.type === 'join') return handleJoinRoom(socket, message);
+    if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
+    if (message.type === 'kick') return handleKick(socket, message);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');
       return;
     }
-
     if (['offer', 'answer', 'ice'].includes(message.type)) {
-      if (!socket.roomCode) return send(socket, { type: 'error', message: 'Join a room before signaling.' });
-      const target = typeof message.target === 'string' ? message.target : '';
-      const peer = rooms.get(socket.roomCode)?.get(target);
-      if (!peer || peer === socket) return;
-      send(peer, {
+      const context = socketMember(socket);
+      if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before signaling.' });
+      const targetId = typeof message.target === 'string' ? message.target : '';
+      const target = context.room.members.get(targetId);
+      if (!target?.socket || target.socket === socket) return;
+      send(target.socket, {
         type: message.type,
         from: socket.peerId,
         ...(message.description ? { description: message.description } : {}),
@@ -141,18 +460,17 @@ wss.on('connection', (socket) => {
       });
       return;
     }
-
-    send(socket, { type: 'error', message: 'Unknown message type.' });
+    send(socket, { type: 'error', code: 'invalid-input', message: 'Unknown message type.' });
   });
 
   socket.on('close', (code, reason) => {
     const safeReason = reason.toString().replace(/[\r\n]/g, ' ').slice(0, 120);
     console.log(`[ws] close ${socket.peerId ? String(socket.peerId).slice(0, 12) : 'unjoined'} code=${code}${safeReason ? ` reason=${JSON.stringify(safeReason)}` : ''}`);
-    removeFromRoom(socket);
+    markDisconnected(socket);
   });
   socket.on('error', (error) => {
     console.log(`[ws] error ${socket.peerId ? String(socket.peerId).slice(0, 12) : 'unjoined'} ${error.message.replace(/[\r\n]/g, ' ').slice(0, 120)}`);
-    removeFromRoom(socket);
+    markDisconnected(socket);
   });
 });
 

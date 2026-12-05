@@ -32,15 +32,43 @@ const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
 const joinScreen = document.querySelector('#join-screen');
 const callScreen = document.querySelector('#call-screen');
 const joinForm = document.querySelector('#join-form');
+const createForm = document.querySelector('#create-form');
 const roomInput = document.querySelector('#room-code');
+const joinPasswordField = document.querySelector('#join-password-field');
+const joinPasswordInput = document.querySelector('#join-password');
 const displayNameInput = document.querySelector('#display-name');
 const joinButton = document.querySelector('#join-button');
+const createButton = document.querySelector('#create-button');
 const joinStatus = document.querySelector('#join-status');
+const showJoinFormButton = document.querySelector('#show-join-form');
+const showCreateFormButton = document.querySelector('#show-create-form');
+const createRoomName = document.querySelector('#create-room-name');
+const createRoomLimit = document.querySelector('#create-room-limit');
+const createRoomPassword = document.querySelector('#create-room-password');
+const createDefaultMode = document.querySelector('#create-default-mode');
 const callStatus = document.querySelector('#call-status');
 const statusDot = document.querySelector('.connection-status .status-dot');
 const serverStatus = document.querySelector('#server-status');
 const activeRoom = document.querySelector('#active-room');
+const activeRoomName = document.querySelector('#active-room-name');
 const participantCount = document.querySelector('#participant-count');
+const copyRoomCodeButton = document.querySelector('#copy-room-code');
+const copyInviteLinkButton = document.querySelector('#copy-invite-link');
+const roomSettingsButton = document.querySelector('#room-settings-button');
+const roomToast = document.querySelector('#room-toast');
+const roomSettingsPanel = document.querySelector('#room-settings-panel');
+const roomSettingsClose = document.querySelector('#room-settings-close');
+const roomSettingsReadOnly = document.querySelector('#room-settings-readonly');
+const hostRoomSettings = document.querySelector('#host-room-settings');
+const roomSettingsName = document.querySelector('#room-settings-name');
+const roomSettingsLimit = document.querySelector('#room-settings-limit');
+const roomSettingsMode = document.querySelector('#room-settings-mode');
+const roomSettingsPassword = document.querySelector('#room-settings-password');
+const removeRoomPassword = document.querySelector('#remove-room-password');
+const roomLockedInput = document.querySelector('#room-locked');
+const saveRoomSettingsButton = document.querySelector('#save-room-settings');
+const roomSettingsStatus = document.querySelector('#room-settings-status');
+const roomSettingsMembers = document.querySelector('#room-settings-members');
 const participantsList = document.querySelector('#participants-list');
 const peerDebugStats = document.querySelector('#peer-debug-stats');
 const muteButton = document.querySelector('#mute-button');
@@ -113,6 +141,11 @@ function readSavedMode() {
 }
 
 let roomCode = '';
+let roomSettings = null;
+let currentRoomPassword = '';
+let pendingRoomAction = null;
+let joinLookupSequence = 0;
+let roomToastTimer = null;
 let selectedMode = readSavedMode();
 let selectedMicrophoneId = readSavedDeviceId('socialka-microphone-id');
 let selectedSpeakerId = readSavedDeviceId('socialka-speaker-id');
@@ -204,6 +237,124 @@ function setLocalDisplayName() {
   localDisplayName = name || guestName();
 }
 
+function showRoomToast(message) {
+  if (!roomToast) return;
+  roomToast.textContent = message;
+  clearTimeout(roomToastTimer);
+  roomToastTimer = setTimeout(() => { roomToast.textContent = ''; }, 3500);
+}
+
+function updateRoomHeading() {
+  activeRoom.textContent = roomCode;
+  activeRoomName.textContent = roomSettings?.name || `Room ${roomCode}`;
+}
+
+function renderRoomSettingsPanel(populateHostForm = false) {
+  if (!roomSettings) return;
+  const isHost = roomSettings.hostId === localPeerId;
+  hostRoomSettings.hidden = !isHost;
+  roomSettingsReadOnly.hidden = isHost;
+  if (isHost && populateHostForm) {
+    roomSettingsName.value = roomSettings.name || '';
+    roomSettingsLimit.value = String(roomSettings.maxParticipants);
+    roomSettingsMode.value = roomSettings.defaultMode;
+    roomLockedInput.checked = Boolean(roomSettings.locked);
+    roomSettingsPassword.value = '';
+    removeRoomPassword.checked = false;
+    roomSettingsStatus.textContent = '';
+  } else if (!isHost) {
+    roomSettingsReadOnly.replaceChildren();
+    const rows = [
+      ['Room', roomSettings.name || `Room ${roomCode}`],
+      ['Participant limit', `${roomSettings.maxParticipants}`],
+      ['Access', roomSettings.locked ? 'Locked to new participants' : 'Open to new participants'],
+      ['Password', roomSettings.hasPassword ? 'Password protected' : 'No password'],
+      ['Host', roomSettings.hostName || 'Host']
+    ];
+    for (const [label, value] of rows) {
+      const row = document.createElement('p');
+      row.className = 'room-readonly-row';
+      const strong = document.createElement('strong');
+      strong.textContent = `${label}: `;
+      row.append(strong, document.createTextNode(value));
+      roomSettingsReadOnly.append(row);
+    }
+  }
+  roomSettingsMembers.replaceChildren();
+  for (const [peerId, participant] of participants) {
+    const row = document.createElement('div');
+    row.className = 'room-member-row';
+    const label = document.createElement('span');
+    const host = peerId === roomSettings.hostId ? ' · Host' : '';
+    label.textContent = `${participant.name}${participant.isLocal ? ' (You)' : ''}${host}`;
+    row.append(label);
+    if (isHost && peerId !== localPeerId) {
+      const kick = document.createElement('button');
+      kick.type = 'button';
+      kick.className = 'kick-button';
+      kick.textContent = 'Remove';
+      kick.setAttribute('aria-label', `Remove ${participant.name}`);
+      kick.addEventListener('click', () => {
+        send({ type: 'kick', target: peerId });
+        roomSettingsStatus.textContent = `Removing ${participant.name}…`;
+      });
+      row.append(kick);
+    }
+    roomSettingsMembers.append(row);
+  }
+}
+
+async function copyRoomText(value, button, success) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+    else {
+      const input = document.createElement('textarea');
+      input.value = value;
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.append(input);
+      input.select();
+      if (!document.execCommand('copy')) throw new Error('Copy failed');
+      input.remove();
+    }
+    showRoomToast(success);
+  } catch {
+    showRoomToast('Could not copy. Please copy it manually.');
+  }
+}
+
+function inviteUrl() {
+  const url = new URL('/', location.href);
+  url.searchParams.set('room', roomCode);
+  return url.toString();
+}
+
+async function lookupRoom(code) {
+  const sequence = ++joinLookupSequence;
+  const normalized = String(code || '').trim().toUpperCase();
+  if (!normalized) {
+    joinPasswordField.hidden = true;
+    joinPasswordInput.value = '';
+    return null;
+  }
+  try {
+    const response = await fetch(`/api/rooms/${encodeURIComponent(normalized)}`, { cache: 'no-store' });
+    const result = await response.json();
+    if (sequence !== joinLookupSequence || roomInput.value.trim().toUpperCase() !== normalized) return null;
+    if (!response.ok) {
+      joinPasswordField.hidden = true;
+      joinPasswordInput.value = '';
+      return null;
+    }
+    joinPasswordField.hidden = !result.settings?.hasPassword;
+    if (!result.settings?.hasPassword) joinPasswordInput.value = '';
+    return result;
+  } catch {
+    joinPasswordField.hidden = true;
+    return null;
+  }
+}
+
 function renderParticipants() {
   participantsList.replaceChildren();
   participantCards.clear();
@@ -225,6 +376,12 @@ function renderParticipants() {
     name.className = 'participant-name';
     name.textContent = participant.name;
     details.append(name);
+    if (roomSettings && id === roomSettings.hostId) {
+      const hostBadge = document.createElement('span');
+      hostBadge.className = 'participant-host';
+      hostBadge.textContent = 'Host';
+      details.append(hostBadge);
+    }
     if (participant.isLocal) {
       const you = document.createElement('span');
       you.className = 'participant-you';
@@ -275,6 +432,7 @@ function renderParticipants() {
     if (participant.speaking && !(participant.isLocal && participant.muted)) avatar.classList.add('is-speaking');
   }
   updateMediaSessionMetadata();
+  renderRoomSettingsPanel();
 }
 
 function updatePeerParticipantState(peerId, state) {
@@ -1392,11 +1550,22 @@ async function makeOffer(peerId) {
 }
 
 async function handleSignal(message) {
+  if (message.type === 'created') {
+    roomCode = message.roomCode;
+    roomInput.value = roomCode;
+    updateRoomHeading();
+    pendingRoomAction = { type: 'join', roomCode, password: currentRoomPassword };
+    showRoomToast(`Room created: ${roomCode}`);
+    message = { ...message, type: 'joined' };
+  }
   if (message.type === 'joined') {
     void startNativeCallService();
     void refreshBatteryHint();
     const hadConnectedAudio = Array.from(peerConnections.values()).some((peer) => peer.connectionState === 'connected');
     const isReconnect = localPeerId !== null;
+    roomCode = message.roomCode || roomCode;
+    roomSettings = message.settings || roomSettings;
+    updateRoomHeading();
     localPeerId = message.peerId;
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId || localPeerId;
     const existingPeers = Array.isArray(message.peers) ? message.peers : [];
@@ -1451,6 +1620,20 @@ async function handleSignal(message) {
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
     if (existingConnection?.connectionState === 'connected') return;
     if (!existingConnection) createPeerConnection(peerId);
+  } else if (message.type === 'room-settings') {
+    roomSettings = message.settings || roomSettings;
+    updateRoomHeading();
+    renderParticipants();
+    renderRoomSettingsPanel(roomSettings?.hostId === localPeerId);
+    if (message.summary) {
+      logWs(`room settings: ${message.summary}`);
+      showRoomToast(message.summary);
+    }
+    updateMediaSessionMetadata();
+  } else if (message.type === 'kicked') {
+    const reason = message.message || 'You were removed from this room by the host.';
+    await finishCall(false);
+    joinStatus.textContent = reason;
   } else if (message.type === 'offer') {
     const connection = createPeerConnection(message.from);
     updatePeerParticipantState(message.from, 'Connecting');
@@ -1489,14 +1672,16 @@ async function handleSignal(message) {
       iceRestartAttempts.delete(peerId);
       updateAudioStatus();
     };
-    if (message.reason === 'leave') removePeer();
+    if (message.reason === 'leave' || message.reason === 'kick') removePeer();
     else {
       clearTimeout(peerLeftTimers.get(peerId));
       peerLeftTimers.set(peerId, setTimeout(removePeer, 15000));
       logWs(`peer ${String(peerId).slice(0, 12)} temporarily left signaling; waiting to resume`);
     }
   } else if (message.type === 'error') {
-    joinStatus.textContent = message.message;
+    if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = message.message;
+    else joinStatus.textContent = message.message;
+    showRoomToast(message.message);
     if (!localPeerId) await finishCall(false);
   }
 }
@@ -1514,7 +1699,7 @@ function armPongTimeout(ws) {
 }
 
 function scheduleReconnect() {
-  if (manuallyLeaving || !roomCode) return;
+  if (manuallyLeaving || (!roomCode && !pendingRoomAction)) return;
   if (socketOpenedAt && Date.now() - socketOpenedAt >= 60000) reconnectAttempt = 0;
   socketOpenedAt = 0;
   const delays = [1000, 2000, 4000, 8000, 10000];
@@ -1526,7 +1711,7 @@ function scheduleReconnect() {
 }
 
 function openSocket() {
-  if (manuallyLeaving || !roomCode) return;
+  if (manuallyLeaving || (!roomCode && !pendingRoomAction)) return;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   let ws;
   try { ws = new WebSocket(`${scheme}//${location.host}`); }
@@ -1549,7 +1734,8 @@ function openSocket() {
     clientPingTimer = setInterval(() => {
       if (socket === ws && ws.readyState === WebSocket.OPEN) send({ type: 'ping' }, ws);
     }, 20000);
-    send({ type: 'join', roomCode, name: localDisplayName, clientId });
+    const action = pendingRoomAction || { type: 'join', roomCode, password: currentRoomPassword };
+    send({ ...action, name: localDisplayName, clientId });
   });
   ws.addEventListener('message', async (event) => {
     if (socket !== ws) return;
@@ -1647,6 +1833,8 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   void releaseWakeLock();
   void stopNativeCallService();
   clearMediaSession();
+  audioSettings.hidden = true;
+  roomSettingsPanel.hidden = true;
   if (!preserveKeepAlive) stopKeepAliveAudio();
   if (notifyServer && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' });
   if (socket) {
@@ -1666,6 +1854,11 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   iceRestartAttempts.clear();
   localPeerId = null;
   roomFirstPeerId = null;
+  roomSettings = null;
+  currentRoomPassword = '';
+  pendingRoomAction = null;
+  joinPasswordField.hidden = true;
+  joinPasswordInput.value = '';
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
   localStream = null;
   roomCode = '';
@@ -1682,6 +1875,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
     callScreen.hidden = true;
     joinScreen.hidden = false;
     joinButton.disabled = false;
+    createButton.disabled = false;
   }
 }
 
@@ -1703,8 +1897,10 @@ async function changeSpeaker(deviceId) {
   }
 }
 
-async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
+async function startCall(targetRoom, targetName, { rejoin = false, roomAction = null, password = '' } = {}) {
   roomCode = targetRoom;
+  currentRoomPassword = password;
+  pendingRoomAction = roomAction || { type: 'join', roomCode: targetRoom, password };
   localDisplayName = targetName || guestName();
   manuallyLeaving = false;
   audioLost = false;
@@ -1735,7 +1931,7 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
       speaking: false
     });
     renderParticipants();
-    activeRoom.textContent = roomCode;
+    updateRoomHeading();
     joinScreen.hidden = true;
     callScreen.hidden = false;
     setAudioStatus('Connecting', 'connecting');
@@ -1758,7 +1954,10 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
       showDeviceMessage(message);
     } else {
       roomCode = '';
+      pendingRoomAction = null;
+      currentRoomPassword = '';
       joinButton.disabled = false;
+      createButton.disabled = false;
       joinStatus.textContent = message;
       manuallyLeaving = true;
       clearMediaSession();
@@ -1771,29 +1970,85 @@ async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
 async function rejoinCall() {
   const previousRoom = roomCode;
   const previousName = localDisplayName;
+  const previousPassword = currentRoomPassword;
   rejoinButton.disabled = true;
   void resumeSharedAudioContext();
   await resetCallState({ notifyServer: true, showJoinScreen: false, preserveKeepAlive: true });
   roomInput.value = previousRoom;
   activeRoom.textContent = previousRoom;
+  updateRoomHeading();
   joinScreen.hidden = true;
   callScreen.hidden = false;
   setServerStatus('Reconnecting');
   setAudioStatus('Connecting', 'connecting');
-  const started = await startCall(previousRoom, previousName, { rejoin: true });
+  const started = await startCall(previousRoom, previousName, { rejoin: true, password: previousPassword });
   if (!started) rejoinButton.disabled = false;
 }
 
 joinForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   setLocalDisplayName();
-  const targetRoom = roomInput.value.trim();
+  const targetRoom = roomInput.value.trim().toUpperCase();
   if (!targetRoom) return;
   joinStatus.textContent = '';
   joinButton.disabled = true;
   startKeepAliveAudio();
-  await startCall(targetRoom, localDisplayName);
+  const roomInfo = await lookupRoom(targetRoom);
+  if (!roomInfo) {
+    joinButton.disabled = false;
+    stopKeepAliveAudio();
+    joinStatus.textContent = 'Room not found. Check the code and try again.';
+    return;
+  }
+  if (roomInfo.settings?.hasPassword && !joinPasswordInput.value.trim()) {
+    joinButton.disabled = false;
+    stopKeepAliveAudio();
+    joinPasswordField.hidden = false;
+    joinStatus.textContent = 'This room requires a password.';
+    joinPasswordInput.focus();
+    return;
+  }
+  const password = roomInfo.settings?.hasPassword ? joinPasswordInput.value.trim() : '';
+  currentRoomPassword = password;
+  if (roomInfo.settings?.defaultMode && roomInfo.settings.defaultMode !== selectedMode) await selectAudioMode(roomInfo.settings.defaultMode);
+  const started = await startCall(targetRoom, localDisplayName, { password });
+  if (!started) joinButton.disabled = false;
 });
+
+createForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  setLocalDisplayName();
+  joinStatus.textContent = '';
+  createButton.disabled = true;
+  startKeepAliveAudio();
+  const defaultMode = createDefaultMode.value;
+  if (defaultMode !== selectedMode) await selectAudioMode(defaultMode);
+  const roomAction = {
+    type: 'create-room',
+    roomName: createRoomName.value.trim(),
+    maxParticipants: Number(createRoomLimit.value),
+    password: createRoomPassword.value.trim(),
+    defaultMode
+  };
+  currentRoomPassword = roomAction.password;
+  const started = await startCall('', localDisplayName, { roomAction, password: roomAction.password });
+  if (!started) createButton.disabled = false;
+});
+
+showJoinFormButton.addEventListener('click', () => {
+  joinForm.hidden = false;
+  createForm.hidden = true;
+  showJoinFormButton.setAttribute('aria-pressed', 'true');
+  showCreateFormButton.setAttribute('aria-pressed', 'false');
+});
+showCreateFormButton.addEventListener('click', () => {
+  joinForm.hidden = true;
+  createForm.hidden = false;
+  showJoinFormButton.setAttribute('aria-pressed', 'false');
+  showCreateFormButton.setAttribute('aria-pressed', 'true');
+});
+roomInput.addEventListener('input', () => { void lookupRoom(roomInput.value); });
+roomInput.addEventListener('blur', () => { void lookupRoom(roomInput.value); });
 
 muteButton.addEventListener('click', toggleMicrophoneMute);
 allowBackgroundButton.addEventListener('click', () => { void openBatterySettings(); });
@@ -1809,6 +2064,35 @@ debugToggle.addEventListener('click', () => {
   if (!debugPanel.hidden) debugLog.scrollTop = debugLog.scrollHeight;
 });
 copyDebugButton.addEventListener('click', () => { void copyDebugLog(); });
+copyRoomCodeButton.addEventListener('click', () => { void copyRoomText(roomCode, copyRoomCodeButton, 'Room code copied.'); });
+copyInviteLinkButton.addEventListener('click', () => { void copyRoomText(inviteUrl(), copyInviteLinkButton, 'Invite link copied.'); });
+roomSettingsButton.addEventListener('click', () => {
+  renderRoomSettingsPanel(true);
+  roomSettingsPanel.hidden = false;
+  roomSettingsClose.focus();
+});
+roomSettingsClose.addEventListener('click', () => { roomSettingsPanel.hidden = true; });
+document.querySelectorAll('[data-close-room-settings]').forEach((target) => target.addEventListener('click', () => { roomSettingsPanel.hidden = true; }));
+saveRoomSettingsButton.addEventListener('click', () => {
+  const limit = Number(roomSettingsLimit.value);
+  if (!Number.isInteger(limit) || limit < participants.size) {
+    roomSettingsStatus.textContent = `The participant limit cannot be lower than the current ${participants.size} participants.`;
+    return;
+  }
+  const password = roomSettingsPassword.value.trim();
+  const passwordAction = removeRoomPassword.checked ? 'remove' : (password ? 'set' : 'keep');
+  send({
+    type: 'update-room-settings',
+    name: roomSettingsName.value.trim(),
+    maxParticipants: limit,
+    defaultMode: roomSettingsMode.value,
+    locked: roomLockedInput.checked,
+    passwordAction,
+    ...(passwordAction === 'set' ? { password } : {})
+  });
+  roomSettingsPassword.value = '';
+  roomSettingsStatus.textContent = 'Saving room settings…';
+});
 
 settingsOpenButtons.forEach((button) => {
   button.addEventListener('click', () => openAudioSettings(button));
@@ -1817,6 +2101,7 @@ settingsClose.addEventListener('click', closeAudioSettings);
 settingsCloseTargets.forEach((target) => target.addEventListener('click', closeAudioSettings));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !audioSettings.hidden) closeAudioSettings();
+  if (event.key === 'Escape' && !roomSettingsPanel.hidden) roomSettingsPanel.hidden = true;
 });
 microphoneSelect.addEventListener('change', () => {
   void changeMicrophone(microphoneSelect.value);
@@ -1828,6 +2113,11 @@ if (navigator.mediaDevices?.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', () => { void refreshAudioDevices(); });
 }
 void refreshAudioDevices();
+const inviteRoomCode = new URLSearchParams(location.search).get('room');
+if (inviteRoomCode) {
+  roomInput.value = inviteRoomCode.trim().toUpperCase();
+  void lookupRoom(roomInput.value);
+}
 
 for (const button of modeButtons) {
   button.addEventListener('click', () => selectAudioMode(button.dataset.audioMode));
@@ -1864,6 +2154,7 @@ if (isNativeApp()) {
 setupPhoneCallHint();
 updateModeUI();
 updatePlaybackBufferUI();
+createDefaultMode.value = selectedMode;
 
 window.addEventListener('load', () => {
   try {
