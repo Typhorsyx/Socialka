@@ -29,6 +29,10 @@ Create a **Web Service** from this repository. Set the build command to `npm ins
 - Android Chrome: open the site and choose **Install app**.
 - iPhone Safari: open the site, tap **Share**, then **Add to Home Screen**.
 
+## Audio modes
+
+Choose **Voice** for noise and echo processing, or **High quality** for stereo music-friendly capture. High quality disables echo cancellation; use headphones. The selection is remembered on the device and can be changed during a call.
+
 ## Notes
 
 - Rooms currently allow up to two participants.
