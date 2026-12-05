@@ -32,11 +32,14 @@ const joinScreen = document.querySelector('#join-screen');
 const callScreen = document.querySelector('#call-screen');
 const joinForm = document.querySelector('#join-form');
 const roomInput = document.querySelector('#room-code');
+const displayNameInput = document.querySelector('#display-name');
 const joinButton = document.querySelector('#join-button');
 const joinStatus = document.querySelector('#join-status');
 const callStatus = document.querySelector('#call-status');
 const statusDot = document.querySelector('#status-dot');
 const activeRoom = document.querySelector('#active-room');
+const participantCount = document.querySelector('#participant-count');
+const participantsList = document.querySelector('#participants-list');
 const muteButton = document.querySelector('#mute-button');
 const leaveButton = document.querySelector('#leave-button');
 const remoteAudio = document.querySelector('#remote-audio');
@@ -73,6 +76,7 @@ let roomCode = '';
 let selectedMode = readSavedMode();
 let selectedMicrophoneId = readSavedDeviceId('socialka-microphone-id');
 let selectedSpeakerId = readSavedDeviceId('socialka-speaker-id');
+let localDisplayName = '';
 let socket = null;
 let localStream = null;
 let localPeerId = null;
@@ -83,12 +87,20 @@ let modeErrorTimer = null;
 let deviceMessageTimer = null;
 let microphonePermissionGranted = false;
 let recoveringMicrophone = false;
+let audioContext = null;
+let speakingTimer = null;
 let settingsReturnFocus = null;
 const peerConnections = new Map();
 // Group calls can extend this per-peer connection map beyond the current two-person room.
 const pendingIceCandidates = new Map();
 const previousAudioStats = new Map();
 const remoteAudioByPeer = new Map();
+const participants = new Map();
+const participantCards = new Map();
+const analysers = new Map();
+
+try { displayNameInput.value = sanitizeClientName(localStorage.getItem('socialka-display-name') || ''); }
+catch { displayNameInput.value = ''; }
 
 function updateModeUI() {
   for (const button of modeButtons) {
@@ -102,6 +114,152 @@ function updateModeUI() {
 function saveMode(mode) {
   try { localStorage.setItem('socialka-audio-mode', mode); }
   catch { /* Storage may be unavailable in private browsing. */ }
+}
+
+function sanitizeClientName(value) {
+  return String(value || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 20).trim();
+}
+
+function saveDisplayName() {
+  const name = sanitizeClientName(displayNameInput.value);
+  try { localStorage.setItem('socialka-display-name', name); }
+  catch { /* Storage may be unavailable in private browsing. */ }
+}
+
+function guestName() {
+  return `Guest ${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function setLocalDisplayName() {
+  const name = sanitizeClientName(displayNameInput.value);
+  displayNameInput.value = name;
+  saveDisplayName();
+  localDisplayName = name || guestName();
+}
+
+function renderParticipants() {
+  participantsList.replaceChildren();
+  participantCards.clear();
+  const entries = Array.from(participants.entries());
+  participantCount.textContent = `${entries.length} ${entries.length === 1 ? 'participant' : 'participants'}`;
+
+  for (const [id, participant] of entries) {
+    const card = document.createElement('article');
+    card.className = 'participant-card';
+    const avatar = document.createElement('span');
+    avatar.className = 'participant-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = (Array.from(participant.name.trim())[0] || '?').toLocaleUpperCase();
+    const details = document.createElement('span');
+    details.className = 'participant-details';
+    const name = document.createElement('span');
+    name.className = 'participant-name';
+    name.textContent = participant.name;
+    details.append(name);
+    if (participant.isLocal) {
+      const you = document.createElement('span');
+      you.className = 'participant-you';
+      you.textContent = 'You';
+      details.append(you);
+    }
+    if (participant.isLocal && participant.muted) {
+      const muted = document.createElement('span');
+      muted.className = 'muted-icon';
+      muted.setAttribute('role', 'img');
+      muted.setAttribute('aria-label', 'Microphone muted');
+      muted.title = 'Microphone muted';
+      muted.textContent = '🔇';
+      details.append(muted);
+    }
+    card.append(avatar, details);
+    participantsList.append(card);
+    participantCards.set(id, { card, avatar });
+    if (participant.speaking && !(participant.isLocal && participant.muted)) avatar.classList.add('is-speaking');
+  }
+}
+
+function updateParticipantCountAndSpeaking(id, speaking) {
+  const participant = participants.get(id);
+  if (!participant) return;
+  const isSpeaking = Boolean(speaking && !(participant.isLocal && participant.muted));
+  if (participant.speaking === isSpeaking) return;
+  participant.speaking = isSpeaking;
+  participantCards.get(id)?.avatar.classList.toggle('is-speaking', isSpeaking);
+}
+
+function updateLocalParticipant() {
+  const entry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
+  if (!entry) return;
+  const [id, participant] = entry;
+  participant.name = localDisplayName || participant.name;
+  participant.muted = Boolean(localStream?.getAudioTracks().some((track) => !track.enabled));
+  if (participant.muted) participant.speaking = false;
+  renderParticipants();
+  if (participant.muted) updateParticipantCountAndSpeaking(id, false);
+}
+
+async function resumeSharedAudioContext() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    if (!audioContext || audioContext.state === 'closed') audioContext = new AudioContextClass();
+    if (audioContext.state === 'suspended') await audioContext.resume();
+  } catch { /* Speaking indicators are optional if Web Audio is unavailable. */ }
+}
+
+function disconnectAnalyser(key) {
+  const state = analysers.get(key);
+  if (!state) return;
+  try { state.source.disconnect(); } catch { /* The source may already be disconnected. */ }
+  try { state.analyser.disconnect(); } catch { /* The analyser may already be disconnected. */ }
+  analysers.delete(key);
+  if (key !== 'local') updateParticipantCountAndSpeaking(key, false);
+}
+
+function createAnalyser(key, stream) {
+  disconnectAnalyser(key);
+  if (!audioContext || !stream) return;
+  try {
+    const source = audioContext.createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    analysers.set(key, { source, analyser, data: new Float32Array(analyser.fftSize), lastLoudAt: 0 });
+  } catch { /* Device or browser restrictions must not interrupt the call. */ }
+}
+
+function startSpeakingMonitor() {
+  clearInterval(speakingTimer);
+  speakingTimer = setInterval(() => {
+    const now = performance.now();
+    for (const [key, state] of analysers) {
+      const participantId = key === 'local'
+        ? Array.from(participants.entries()).find(([, participant]) => participant.isLocal)?.[0]
+        : key;
+      if (!participantId) continue;
+      const participant = participants.get(participantId);
+      if (!participant) continue;
+      let speaking = false;
+      if (!(participant.isLocal && participant.muted)) {
+        try {
+          state.analyser.getFloatTimeDomainData(state.data);
+          let sum = 0;
+          for (const sample of state.data) sum += sample * sample;
+          const rms = Math.sqrt(sum / state.data.length);
+          if (rms > 0.025) state.lastLoudAt = now;
+          speaking = state.lastLoudAt > 0 && now - state.lastLoudAt < 300;
+        } catch { /* Skip a sample if the browser cannot read it. */ }
+      } else state.lastLoudAt = 0;
+      updateParticipantCountAndSpeaking(participantId, speaking);
+    }
+  }, 100);
+}
+
+function clearParticipants() {
+  participants.clear();
+  participantCards.clear();
+  participantsList.replaceChildren();
+  participantCount.textContent = '0 participants';
 }
 
 function saveDeviceIds() {
@@ -261,6 +419,8 @@ async function replaceLocalStream(nextStream) {
 
   localStream = nextStream;
   watchMicrophoneTrack(nextTrack);
+  if (audioContext) createAnalyser('local', nextStream);
+  updateLocalParticipant();
   oldStream?.getTracks().forEach((track) => track.stop());
 }
 
@@ -388,6 +548,7 @@ function send(message) {
 }
 
 function closePeerConnections() {
+  for (const peerId of peerConnections.keys()) disconnectAnalyser(peerId);
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
   remoteAudioByPeer.clear();
@@ -417,6 +578,7 @@ function createPeerConnection(peerId) {
   connection.ontrack = ({ streams }) => {
     if (streams[0]) {
       remoteAudio.srcObject = streams[0];
+      createAnalyser(peerId, streams[0]);
       remoteAudio.play().catch(() => {});
     }
   };
@@ -442,15 +604,41 @@ async function handleSignal(message) {
   if (message.type === 'joined') {
     localPeerId = message.peerId;
     closePeerConnections();
-    setCallStatus(message.peers.length ? 'Connecting…' : 'Waiting for someone to join…', message.peers.length ? '' : 'waiting');
+    const existingPeers = Array.isArray(message.peers) ? message.peers : [];
+    participants.clear();
+    participants.set(localPeerId, {
+      name: message.name || localDisplayName || 'Guest',
+      isLocal: true,
+      muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
+      speaking: false
+    });
+    for (const peer of existingPeers) {
+      const peerId = typeof peer === 'string' ? peer : (peer.id || peer.peerId);
+      if (!peerId) continue;
+      participants.set(peerId, {
+        name: typeof peer === 'string' ? 'Guest' : (peer.name || 'Guest'),
+        isLocal: false,
+        muted: false,
+        speaking: false
+      });
+    }
+    renderParticipants();
+    if (localStream && audioContext) createAnalyser('local', localStream);
+    setCallStatus(existingPeers.length ? 'Connecting…' : 'Waiting for someone to join…', existingPeers.length ? '' : 'waiting');
     // Chat signaling can be added alongside these room peer messages later.
-    for (const peerId of message.peers) {
+    for (const peer of existingPeers) {
+      const peerId = typeof peer === 'string' ? peer : (peer.id || peer.peerId);
+      if (!peerId) continue;
       if (localPeerId < peerId) await makeOffer(peerId);
       else createPeerConnection(peerId);
     }
   } else if (message.type === 'peer-joined') {
-    if (localPeerId < message.peerId) await makeOffer(message.peerId);
-    else createPeerConnection(message.peerId);
+    const peerId = message.peerId || message.id;
+    if (!peerId) return;
+    participants.set(peerId, { name: message.name || 'Guest', isLocal: false, muted: false, speaking: false });
+    renderParticipants();
+    if (localPeerId < peerId) await makeOffer(peerId);
+    else createPeerConnection(peerId);
   } else if (message.type === 'offer') {
     const connection = createPeerConnection(message.from);
     await connection.setRemoteDescription({ ...message.description, sdp: mungeOpusSdp(message.description.sdp) });
@@ -471,10 +659,14 @@ async function handleSignal(message) {
       else pendingIceCandidates.set(message.from, [...(pendingIceCandidates.get(message.from) || []), message.candidate]);
     }
   } else if (message.type === 'peer-left') {
-    peerConnections.get(message.peerId)?.close();
-    peerConnections.delete(message.peerId);
-    remoteAudioByPeer.delete(message.peerId);
-    pendingIceCandidates.delete(message.peerId);
+    const peerId = message.peerId || message.id;
+    disconnectAnalyser(peerId);
+    peerConnections.get(peerId)?.close();
+    peerConnections.delete(peerId);
+    remoteAudioByPeer.delete(peerId);
+    pendingIceCandidates.delete(peerId);
+    participants.delete(peerId);
+    renderParticipants();
     remoteAudio.srcObject = null;
     setCallStatus(peerConnections.size ? 'Disconnected' : 'Waiting for someone to join…', peerConnections.size ? 'disconnected' : 'waiting');
   } else if (message.type === 'error') {
@@ -488,7 +680,7 @@ function openSocket() {
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(`${scheme}//${location.host}`);
   socket.addEventListener('open', () => {
-    if (!manuallyLeaving) send({ type: 'join', roomCode });
+    if (!manuallyLeaving) send({ type: 'join', roomCode, name: localDisplayName });
   });
   socket.addEventListener('message', async (event) => {
     try { await handleSignal(JSON.parse(event.data)); }
@@ -498,6 +690,14 @@ function openSocket() {
     localPeerId = null;
     closePeerConnections();
     if (!manuallyLeaving) {
+      participants.clear();
+      participants.set('local', {
+        name: localDisplayName || 'Guest',
+        isLocal: true,
+        muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
+        speaking: false
+      });
+      renderParticipants();
       setCallStatus('Disconnected — reconnecting…', 'disconnected');
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(openSocket, 1500);
@@ -563,6 +763,14 @@ async function finishCall(notifyServer = true) {
     socket = null;
   }
   closePeerConnections();
+  for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
+  clearInterval(speakingTimer);
+  speakingTimer = null;
+  if (audioContext && audioContext.state !== 'closed') {
+    try { await audioContext.close(); } catch { /* The context may already be closed. */ }
+  }
+  audioContext = null;
+  clearParticipants();
   previousAudioStats.clear();
   localPeerId = null;
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
@@ -591,6 +799,8 @@ async function changeSpeaker(deviceId) {
 
 joinForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  setLocalDisplayName();
+  void resumeSharedAudioContext();
   roomCode = roomInput.value.trim();
   if (!roomCode) return;
   joinStatus.textContent = '';
@@ -604,6 +814,17 @@ joinForm.addEventListener('submit', async (event) => {
       selectedMicrophoneId = capture.deviceId;
       saveDeviceIds();
     }
+    await resumeSharedAudioContext();
+    if (localStream) createAnalyser('local', localStream);
+    startSpeakingMonitor();
+    participants.clear();
+    participants.set('local', {
+      name: localDisplayName,
+      isLocal: true,
+      muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
+      speaking: false
+    });
+    renderParticipants();
     activeRoom.textContent = roomCode;
     joinScreen.hidden = true;
     callScreen.hidden = false;
@@ -626,7 +847,12 @@ muteButton.addEventListener('click', () => {
   localStream.getAudioTracks().forEach((track) => { track.enabled = muted; });
   muteButton.setAttribute('aria-pressed', String(!muted));
   muteButton.textContent = muted ? 'Mute' : 'Unmute';
+  updateLocalParticipant();
+  const localEntry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
+  if (localEntry && !muted) updateParticipantCountAndSpeaking(localEntry[0], false);
 });
+
+displayNameInput.addEventListener('input', saveDisplayName);
 
 leaveButton.addEventListener('click', () => finishCall());
 

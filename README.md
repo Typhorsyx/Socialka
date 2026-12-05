@@ -35,6 +35,8 @@ Choose **Voice** for noise and echo processing, or **High quality** for stereo m
 
 Audio settings let you choose a microphone and, where supported, a speaker; device choices are remembered and the microphone can be changed before or during a call. Device names may appear only after microphone permission, and speaker selection is unavailable in iOS Safari and Firefox, where the system sound settings control output.
 
+Participants appear by display name, with a generated Guest name when no name is entered. A mint avatar ring indicates who is speaking, and your own row shows when your microphone is muted.
+
 ## Notes
 
 - Rooms currently allow up to two participants.

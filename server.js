@@ -4,11 +4,18 @@ const { randomUUID } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
 
+const MAX_ROOM_SIZE = 2;
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 const rooms = new Map();
-const MAX_ROOM_SIZE = 2;
+
+function sanitizeDisplayName(value) {
+  const cleaned = typeof value === 'string'
+    ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 20).join('').trim()
+    : '';
+  return cleaned || `Guest ${Math.floor(100 + Math.random() * 900)}`;
+}
 
 app.get('/sw.js', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
@@ -70,12 +77,13 @@ wss.on('connection', (socket) => {
         return send(socket, { type: 'error', message: 'This room is full (maximum 2 people).' });
       }
 
-      const existingPeers = Array.from(room.keys());
+      socket.displayName = sanitizeDisplayName(message.name);
+      const existingPeers = Array.from(room, ([id, peer]) => ({ id, peerId: id, name: peer.displayName }));
       socket.roomCode = roomCode;
       room.set(socket.peerId, socket);
-      send(socket, { type: 'joined', peerId: socket.peerId, peers: existingPeers });
-      for (const peer of room.values()) {
-        if (peer !== socket) send(peer, { type: 'peer-joined', peerId: socket.peerId });
+      send(socket, { type: 'joined', peerId: socket.peerId, name: socket.displayName, peers: existingPeers });
+      for (const [id, peer] of room) {
+        if (peer !== socket) send(peer, { type: 'peer-joined', id: socket.peerId, peerId: socket.peerId, name: socket.displayName });
       }
       return;
     }

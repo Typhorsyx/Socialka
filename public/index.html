@@ -30,6 +30,8 @@
       </div>
       <p class="mode-hint" data-mode-hint hidden>Use headphones: echo cancellation is off.</p>
       <form id="join-form">
+        <label for="display-name">Your name</label>
+        <input id="display-name" name="display-name" type="text" autocomplete="name" maxlength="20" placeholder="Your name (optional)">
         <label for="room-code">Room code</label>
         <input id="room-code" name="room-code" type="text" autocomplete="off" autocapitalize="none" maxlength="64" placeholder="e.g. sunday-coffee" required>
         <button id="join-button" class="primary-button" type="submit">Join room</button>
@@ -40,7 +42,12 @@
     <section id="call-screen" class="panel call-panel" aria-labelledby="call-title" hidden>
       <p class="eyebrow">VOICE ROOM</p>
       <h1 id="call-title">In the call</h1>
-      <p class="room-label">Room <strong id="active-room"></strong></p>
+      <div class="call-room-header">
+        <p class="room-label">Room <strong id="active-room"></strong></p>
+        <span id="participant-count" class="participant-count">1 participant</span>
+      </div>
+      <h2 class="participants-heading">Participants</h2>
+      <div id="participants-list" class="participants-list" aria-label="Participants"></div>
       <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
       <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
         <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>

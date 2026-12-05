@@ -52,6 +52,18 @@ button:disabled { cursor: wait; opacity: .65; }
 .room-label { margin: 13px 0 30px; color: var(--muted); font-size: 14px; }
 .room-label strong { color: #f3f4f7; overflow-wrap: anywhere; }
 .call-state { min-height: 54px; display: flex; align-items: center; gap: 11px; border-top: 1px solid #303845; border-bottom: 1px solid #303845; color: #d9dce3; font-size: 14px; }
+.call-room-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 13px 0 18px; }
+.call-room-header .room-label { margin: 0; }
+.participant-count { flex: 0 0 auto; padding: 7px 10px; border: 1px solid #374250; border-radius: 999px; color: #c0c8d4; font-size: 12px; }
+.participants-heading { margin: 0 0 10px; color: #d9dce3; font-size: 14px; font-weight: 650; }
+.participants-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+.participant-card { display: flex; align-items: center; gap: 13px; min-height: 72px; padding: 10px 14px; border: 1px solid #303b49; border-radius: 14px; background: #141923; }
+.participant-avatar { display: grid; flex: 0 0 46px; width: 46px; height: 46px; place-items: center; border: 2px solid #3a4654; border-radius: 50%; background: #1d2d2b; color: var(--accent); font-size: 19px; font-weight: 750; transition: border-color .15s ease, box-shadow .15s ease; }
+.participant-avatar.is-speaking { border-color: var(--accent); box-shadow: 0 0 0 4px #a9f0cb22, 0 0 18px #a9f0cb77; }
+.participant-details { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.participant-name { overflow: hidden; color: #f3f4f7; font-size: 15px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.participant-you { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; background: #2a343e; color: #c0c8d4; font-size: 10px; font-weight: 650; }
+.muted-icon { display: inline-flex; align-items: center; filter: grayscale(1); opacity: .8; font-size: 15px; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #efb45d; box-shadow: 0 0 12px #efb45d66; }
 .status-dot.connected { background: #78dfa8; box-shadow: 0 0 12px #78dfa866; }
 .status-dot.disconnected { background: #ed7777; box-shadow: 0 0 12px #ed777766; }
@@ -60,6 +72,7 @@ button:disabled { cursor: wait; opacity: .65; }
 .secondary-button { background: #303845; color: #f3f4f7; }
 .secondary-button[aria-pressed="true"] { background: #f3d494; color: #20190c; }
 .leave-button { background: #4a292e; color: #ffd9d9; }
+#display-name { margin-bottom: 15px; }
 audio { display: none; }
 footer { padding-top: 18px; color: #778092; text-align: center; font-size: 12px; }
 [hidden] { display: none !important; }
