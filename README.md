@@ -1,0 +1,32 @@
+# Socialka (stage 1)
+
+A small, room-code voice calling app built with Node.js, Express, WebSocket signaling, and a plain HTML/CSS/JavaScript client.
+
+## Requirements
+
+- Node.js 18 or newer
+- npm (included with Node.js)
+
+## Run locally
+
+In PowerShell, from this project folder, run these commands:
+
+```powershell
+npm install
+npm start
+```
+
+Open <http://localhost:3000> in two browser windows or on two devices on the same network, then enter the same room code. Allow microphone access when prompted. Microphone access requires HTTPS on deployed sites; localhost is allowed for local development.
+
+The health check is available at <http://localhost:3000/health> and returns `ok`. The server uses `PORT` when provided by a host such as Render, and otherwise listens on port 3000.
+
+## Deploy to Render
+
+Create a **Web Service** from this repository. Set the build command to `npm install`, the start command to `npm start`, and the health check path to `/health`.
+
+## Notes
+
+- Rooms currently allow up to two participants.
+- The client reconnects its signaling WebSocket and rejoins its room after a dropped connection.
+- The client uses Google's public STUN server. A TURN server may be needed for some networks; the ICE configuration is marked in `public/app.js`.
+- Comments in `public/app.js` mark where Opus settings, group-call support, and chat signaling can be added in later stages.
