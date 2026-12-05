@@ -37,6 +37,8 @@ Audio settings let you choose a microphone and, where supported, a speaker; devi
 
 Participants appear by display name, with a generated Guest name when no name is entered. A mint avatar ring indicates who is speaking, and your own row shows when your microphone is muted.
 
+The signaling server and browser exchange heartbeats and reconnect with backoff while keeping a healthy peer audio connection alive. Use **Debug** during a call to inspect recent WebSocket, ICE and peer connection events; the panel keeps the latest 100 timestamped lines and can copy them to the clipboard.
+
 ## Notes
 
 - Rooms currently allow up to two participants.

@@ -51,7 +51,13 @@ button:disabled { cursor: wait; opacity: .65; }
 .message { min-height: 20px; margin: 14px 0 0; color: #ffb4ad; font-size: 13px; }
 .room-label { margin: 13px 0 30px; color: var(--muted); font-size: 14px; }
 .room-label strong { color: #f3f4f7; overflow-wrap: anywhere; }
-.call-state { min-height: 54px; display: flex; align-items: center; gap: 11px; border-top: 1px solid #303845; border-bottom: 1px solid #303845; color: #d9dce3; font-size: 14px; }
+.call-state { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 12px 0; border-top: 1px solid #303845; border-bottom: 1px solid #303845; color: #d9dce3; font-size: 12px; }
+.connection-status { display: flex; align-items: center; gap: 7px; }
+.connection-status > span:not(.status-dot) { color: var(--muted); }
+.status-value { margin-left: auto; color: #d9dce3; font-size: 12px; font-weight: 650; text-transform: capitalize; }
+.status-value.connected { color: var(--accent); }
+.status-value.reconnecting, .status-value.connecting { color: #e9c98a; }
+.status-value.disconnected, .status-value.failed { color: #ff9e98; }
 .call-room-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 13px 0 18px; }
 .call-room-header .room-label { margin: 0; }
 .participant-count { flex: 0 0 auto; padding: 7px 10px; border: 1px solid #374250; border-radius: 999px; color: #c0c8d4; font-size: 12px; }
@@ -67,8 +73,16 @@ button:disabled { cursor: wait; opacity: .65; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #efb45d; box-shadow: 0 0 12px #efb45d66; }
 .status-dot.connected { background: #78dfa8; box-shadow: 0 0 12px #78dfa866; }
 .status-dot.disconnected { background: #ed7777; box-shadow: 0 0 12px #ed777766; }
+.status-dot.failed { background: #ed7777; box-shadow: 0 0 12px #ed777766; }
 .status-dot.waiting { background: #9ba3b4; box-shadow: none; }
 .call-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 24px; }
+.rejoin-button { width: 100%; margin-top: 12px; border: 1px solid #6d4549; background: #4a292e; color: #ffe1e1; }
+.debug-toggle { width: 100%; min-height: 40px; margin-top: 12px; border: 1px solid #394452; background: #202733; color: #cbd2dc; font-size: 13px; }
+.debug-panel { margin-top: 10px; padding: 12px; border: 1px solid #394452; border-radius: 12px; background: #0e1219; }
+.debug-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #e3e7ed; font-size: 12px; }
+.debug-copy { min-height: 34px; padding: 0 10px; border: 1px solid #394452; background: #252d38; color: #e3e7ed; font-size: 11px; }
+.debug-panel pre { max-height: 230px; overflow: auto; margin: 10px 0 0; color: #a9f0cb; font: 10px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.debug-copy-status { min-height: 14px; margin: 5px 0 0; color: var(--muted); font-size: 10px; }
 .secondary-button { background: #303845; color: #f3f4f7; }
 .secondary-button[aria-pressed="true"] { background: #f3d494; color: #20190c; }
 .leave-button { background: #4a292e; color: #ffd9d9; }

@@ -55,12 +55,25 @@
       </div>
       <p class="mode-hint" data-mode-hint hidden>Use headphones: echo cancellation is off.</p>
       <p id="mode-error" class="mode-error" role="status" aria-live="polite"></p>
-      <div class="call-state"><span id="status-dot" class="status-dot"></span><span id="call-status" role="status" aria-live="polite">Connecting…</span></div>
+      <div class="call-state">
+        <div class="connection-status"><span>Server</span><strong id="server-status" class="status-value">Connecting</strong></div>
+        <div class="connection-status"><span class="status-dot"></span><span>Audio</span><strong id="call-status" class="status-value" role="status" aria-live="polite">Connecting</strong></div>
+      </div>
       <p id="audio-stats" class="audio-stats" aria-live="off"></p>
       <div class="call-controls">
         <button id="mute-button" class="secondary-button" type="button" aria-pressed="false">Mute</button>
         <button id="leave-button" class="leave-button" type="button">Leave call</button>
       </div>
+      <button id="rejoin-button" class="rejoin-button" type="button" hidden>Rejoin</button>
+      <button id="debug-toggle" class="debug-toggle" type="button" aria-expanded="false" aria-controls="debug-panel">Debug</button>
+      <section id="debug-panel" class="debug-panel" aria-label="Connection debug log" hidden>
+        <div class="debug-heading">
+          <strong>Connection log</strong>
+          <button id="copy-debug-log" class="debug-copy" type="button">Copy log</button>
+        </div>
+        <pre id="debug-log" aria-live="off"></pre>
+        <p id="debug-copy-status" class="debug-copy-status" role="status" aria-live="polite"></p>
+      </section>
       <audio id="remote-audio" autoplay playsinline></audio>
     </section>
     <div id="audio-settings" class="settings-overlay" hidden>

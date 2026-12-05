@@ -36,12 +36,19 @@ const displayNameInput = document.querySelector('#display-name');
 const joinButton = document.querySelector('#join-button');
 const joinStatus = document.querySelector('#join-status');
 const callStatus = document.querySelector('#call-status');
-const statusDot = document.querySelector('#status-dot');
+const statusDot = document.querySelector('.connection-status .status-dot');
+const serverStatus = document.querySelector('#server-status');
 const activeRoom = document.querySelector('#active-room');
 const participantCount = document.querySelector('#participant-count');
 const participantsList = document.querySelector('#participants-list');
 const muteButton = document.querySelector('#mute-button');
 const leaveButton = document.querySelector('#leave-button');
+const rejoinButton = document.querySelector('#rejoin-button');
+const debugToggle = document.querySelector('#debug-toggle');
+const debugPanel = document.querySelector('#debug-panel');
+const debugLog = document.querySelector('#debug-log');
+const copyDebugButton = document.querySelector('#copy-debug-log');
+const debugCopyStatus = document.querySelector('#debug-copy-status');
 const remoteAudio = document.querySelector('#remote-audio');
 // A future music player can be placed alongside the remote call audio controls.
 const modeButtons = Array.from(document.querySelectorAll('[data-audio-mode]'));
@@ -57,6 +64,22 @@ const speakerHint = document.querySelector('#speaker-hint');
 const settingsStatus = document.querySelector('#audio-settings-status');
 const settingsOpenButtons = Array.from(document.querySelectorAll('[data-open-audio-settings]'));
 const settingsCloseTargets = Array.from(document.querySelectorAll('[data-close-audio-settings]'));
+
+function createClientId() {
+  try {
+    let value = sessionStorage.getItem('socialka-client-id');
+    if (!value) {
+      value = window.crypto?.randomUUID?.() || `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      sessionStorage.setItem('socialka-client-id', value);
+    }
+    return value;
+  } catch {
+    return window.crypto?.randomUUID?.() || `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+const clientId = createClientId();
+const debugLines = [];
 
 function readSavedDeviceId(key) {
   try { return localStorage.getItem(key) || ''; }
@@ -80,15 +103,23 @@ let localDisplayName = '';
 let socket = null;
 let localStream = null;
 let localPeerId = null;
+let roomFirstPeerId = null;
 let reconnectTimer = null;
 let manuallyLeaving = false;
+let reconnectAttempt = 0;
+let socketOpenedAt = 0;
+let clientPingTimer = null;
+let pongTimeoutTimer = null;
+let lastServerMessageAt = 0;
 let statsTimer = null;
+let diagnosticStatsTimer = null;
 let modeErrorTimer = null;
 let deviceMessageTimer = null;
 let microphonePermissionGranted = false;
 let recoveringMicrophone = false;
 let audioContext = null;
 let speakingTimer = null;
+let audioLost = false;
 let settingsReturnFocus = null;
 const peerConnections = new Map();
 // Group calls can extend this per-peer connection map beyond the current two-person room.
@@ -98,6 +129,9 @@ const remoteAudioByPeer = new Map();
 const participants = new Map();
 const participantCards = new Map();
 const analysers = new Map();
+const peerRecoveryTimers = new Map();
+const peerLeftTimers = new Map();
+const iceRestartAttempts = new Set();
 
 try { displayNameInput.value = sanitizeClientName(localStorage.getItem('socialka-display-name') || ''); }
 catch { displayNameInput.value = ''; }
@@ -538,16 +572,175 @@ async function selectAudioMode(mode) {
   }
 }
 
-function setCallStatus(text, state) {
+function appendDebugLog(category, message) {
+  const line = `${new Date().toLocaleTimeString()} ${message}`;
+  debugLines.push(line);
+  if (debugLines.length > 100) debugLines.splice(0, debugLines.length - 100);
+  debugLog.textContent = debugLines.join('\n');
+  debugLog.scrollTop = debugLog.scrollHeight;
+  console.log(`[${category}] ${line}`);
+}
+
+function logWs(message) {
+  appendDebugLog('ws', message);
+}
+
+function logPc(message) {
+  appendDebugLog('pc', message);
+}
+
+async function copyDebugLog() {
+  const text = debugLines.join('\n');
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const temporary = document.createElement('textarea');
+      temporary.value = text;
+      temporary.setAttribute('readonly', '');
+      temporary.style.position = 'fixed';
+      temporary.style.opacity = '0';
+      document.body.append(temporary);
+      temporary.select();
+      const copied = document.execCommand('copy');
+      temporary.remove();
+      if (!copied) throw new Error('Clipboard copy failed.');
+    }
+    debugCopyStatus.textContent = 'Log copied.';
+  } catch {
+    debugCopyStatus.textContent = 'Could not copy the log.';
+  }
+}
+
+function setServerStatus(text) {
+  serverStatus.textContent = text;
+  serverStatus.className = `status-value ${text.toLowerCase().replace(/\s+/g, '-')}`;
+}
+
+function setAudioStatus(text, state = text.toLowerCase()) {
   callStatus.textContent = text;
+  callStatus.className = `status-value ${state}`;
   statusDot.className = `status-dot${state ? ` ${state}` : ''}`;
 }
 
-function send(message) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+function updateAudioStatus() {
+  if (audioLost) return;
+  const states = Array.from(peerConnections.values(), (peer) => peer.connectionState);
+  if (states.includes('connected')) setAudioStatus('Connected', 'connected');
+  else if (states.includes('failed')) setAudioStatus('Failed', 'failed');
+  else if (states.includes('disconnected')) setAudioStatus('Disconnected', 'disconnected');
+  else setAudioStatus('Connecting', 'connecting');
+}
+
+function send(message, targetSocket = socket) {
+  if (targetSocket?.readyState !== WebSocket.OPEN) return;
+  const detail = message.target ? ` target=${String(message.target).slice(0, 12)}` : '';
+  logWs(`send ${message.type}${detail}`);
+  try { targetSocket.send(JSON.stringify(message)); }
+  catch (error) {
+    logWs(`send error type=${message.type} error=${error.message}`);
+    if (targetSocket === socket) targetSocket.close();
+  }
+}
+
+function clearPeerRecovery(peerId) {
+  clearTimeout(peerRecoveryTimers.get(peerId));
+  peerRecoveryTimers.delete(peerId);
+}
+
+function showAudioLost(peerId) {
+  if (Array.from(peerConnections.values()).some((peer) => peer.connectionState === 'connected')) {
+    updateAudioStatus();
+    return;
+  }
+  audioLost = true;
+  setAudioStatus('Audio lost', 'failed');
+  rejoinButton.hidden = false;
+  logPc(`audio lost peer=${String(peerId).slice(0, 12)}`);
+}
+
+function isFirstRoomPeer(peerId) {
+  if (roomFirstPeerId) return localPeerId === roomFirstPeerId;
+  return localPeerId && localPeerId < peerId;
+}
+
+async function attemptIceRestart(peerId, connection) {
+  if (connection.connectionState === 'connected') return;
+  if (iceRestartAttempts.has(peerId)) {
+    showAudioLost(peerId);
+    return;
+  }
+  iceRestartAttempts.add(peerId);
+  logPc(`ICE restart attempt peer=${String(peerId).slice(0, 12)}`);
+  try {
+    const offer = await connection.createOffer({ iceRestart: true });
+    await connection.setLocalDescription({ type: offer.type, sdp: mungeOpusSdp(offer.sdp) });
+    send({ type: 'offer', target: peerId, description: connection.localDescription });
+    clearPeerRecovery(peerId);
+    peerRecoveryTimers.set(peerId, setTimeout(() => {
+      peerRecoveryTimers.delete(peerId);
+      if (connection.connectionState !== 'connected') showAudioLost(peerId);
+    }, 10000));
+  } catch (error) {
+    logPc(`ICE restart failed peer=${String(peerId).slice(0, 12)} error=${error.message}`);
+    showAudioLost(peerId);
+  }
+}
+
+function schedulePeerRecovery(peerId, connection, state) {
+  clearPeerRecovery(peerId);
+  const firstPeer = isFirstRoomPeer(peerId);
+  const delay = state === 'failed' ? (firstPeer ? 0 : 10000) : 5000;
+  peerRecoveryTimers.set(peerId, setTimeout(() => {
+    peerRecoveryTimers.delete(peerId);
+    if (connection !== peerConnections.get(peerId) || connection.connectionState === 'connected') return;
+    if (firstPeer) void attemptIceRestart(peerId, connection);
+    else if (state === 'disconnected') {
+      // Let the first participant's restart offer complete before exposing Rejoin.
+      peerRecoveryTimers.set(peerId, setTimeout(() => {
+        peerRecoveryTimers.delete(peerId);
+        if (connection.connectionState !== 'connected') showAudioLost(peerId);
+      }, 10000));
+    } else showAudioLost(peerId);
+  }, delay));
+}
+
+async function logPeerStats(peerId, connection) {
+  try {
+    const report = await connection.getStats();
+    const stats = Array.from(report.values());
+    const transport = stats.find((stat) => stat.type === 'transport' && stat.selectedCandidatePairId);
+    const selectedPair = transport
+      ? report.get(transport.selectedCandidatePairId)
+      : stats.find((stat) => stat.type === 'candidate-pair' && (stat.selected || (stat.nominated && stat.state === 'succeeded')));
+    const localCandidate = selectedPair && report.get(selectedPair.localCandidateId);
+    const remoteCandidate = selectedPair && report.get(selectedPair.remoteCandidateId);
+    const fields = [`peer=${String(peerId).slice(0, 12)}`];
+    if (localCandidate?.candidateType || remoteCandidate?.candidateType) {
+      fields.push(`pair=${localCandidate?.candidateType || '?'}>${remoteCandidate?.candidateType || '?'}`);
+    }
+    const protocol = localCandidate?.protocol || remoteCandidate?.protocol;
+    if (protocol) fields.push(`protocol=${protocol}`);
+    if (Number.isFinite(selectedPair?.currentRoundTripTime)) fields.push(`rtt=${Math.round(selectedPair.currentRoundTripTime * 1000)}ms`);
+    const audioInbound = stats.filter((stat) => stat.type === 'inbound-rtp' && (stat.kind === 'audio' || stat.mediaType === 'audio'));
+    const lostValues = audioInbound.map((stat) => stat.packetsLost).filter(Number.isFinite);
+    if (lostValues.length) fields.push(`audioPacketsLost=${lostValues.reduce((sum, value) => sum + value, 0)}`);
+    logPc(`stats ${fields.join(' ')}`);
+  } catch (error) {
+    logPc(`stats unavailable peer=${String(peerId).slice(0, 12)}${error?.message ? ` error=${error.message}` : ''}`);
+  }
+}
+
+function startPeerDiagnostics() {
+  clearInterval(diagnosticStatsTimer);
+  diagnosticStatsTimer = setInterval(() => {
+    for (const [peerId, connection] of peerConnections) void logPeerStats(peerId, connection);
+  }, 10000);
 }
 
 function closePeerConnections() {
+  for (const peerId of peerRecoveryTimers.keys()) clearPeerRecovery(peerId);
+  for (const timer of peerLeftTimers.values()) clearTimeout(timer);
+  peerLeftTimers.clear();
   for (const peerId of peerConnections.keys()) disconnectAnalyser(peerId);
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
@@ -583,13 +776,24 @@ function createPeerConnection(peerId) {
     }
   };
   connection.onconnectionstatechange = () => {
-    const states = Array.from(peerConnections.values()).map((peer) => peer.connectionState);
-    if (states.includes('connected')) setCallStatus('Connected', 'connected');
-    else if (peerConnections.size === 0) setCallStatus('Waiting for someone to join…', 'waiting');
-    else if (states.includes('failed') || states.includes('disconnected') || states.every((state) => state === 'closed')) {
-      setCallStatus('Disconnected', 'disconnected');
-    } else setCallStatus('Connecting…', '');
+    const state = connection.connectionState;
+    logPc(`peer=${String(peerId).slice(0, 12)} connectionState=${state}`);
+    if (state === 'connected') {
+      clearPeerRecovery(peerId);
+      audioLost = false;
+      rejoinButton.hidden = true;
+    } else if (state === 'disconnected' || state === 'failed') {
+      schedulePeerRecovery(peerId, connection, state);
+    }
+    updateAudioStatus();
   };
+  connection.oniceconnectionstatechange = () => {
+    logPc(`peer=${String(peerId).slice(0, 12)} iceConnectionState=${connection.iceConnectionState}`);
+  };
+  connection.onsignalingstatechange = () => {
+    logPc(`peer=${String(peerId).slice(0, 12)} signalingState=${connection.signalingState}`);
+  };
+  logPc(`peer=${String(peerId).slice(0, 12)} created connectionState=${connection.connectionState} iceConnectionState=${connection.iceConnectionState} signalingState=${connection.signalingState}`);
   return connection;
 }
 
@@ -602,43 +806,58 @@ async function makeOffer(peerId) {
 
 async function handleSignal(message) {
   if (message.type === 'joined') {
+    const hadConnectedAudio = Array.from(peerConnections.values()).some((peer) => peer.connectionState === 'connected');
+    const isReconnect = localPeerId !== null;
     localPeerId = message.peerId;
-    closePeerConnections();
+    roomFirstPeerId = message.firstPeerId || roomFirstPeerId || localPeerId;
     const existingPeers = Array.isArray(message.peers) ? message.peers : [];
-    participants.clear();
+    const preserveParticipants = isReconnect && hadConnectedAudio;
+    if (!preserveParticipants) participants.clear();
+    const previousLocal = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
+    if (previousLocal && previousLocal[0] !== localPeerId) participants.delete(previousLocal[0]);
     participants.set(localPeerId, {
+      ...(previousLocal?.[1] || {}),
       name: message.name || localDisplayName || 'Guest',
       isLocal: true,
       muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
-      speaking: false
+      speaking: previousLocal?.[1]?.speaking || false
     });
     for (const peer of existingPeers) {
       const peerId = typeof peer === 'string' ? peer : (peer.id || peer.peerId);
       if (!peerId) continue;
+      const previous = participants.get(peerId);
       participants.set(peerId, {
+        ...(preserveParticipants && previous ? previous : {}),
         name: typeof peer === 'string' ? 'Guest' : (peer.name || 'Guest'),
         isLocal: false,
-        muted: false,
-        speaking: false
+        muted: false
       });
     }
     renderParticipants();
-    if (localStream && audioContext) createAnalyser('local', localStream);
-    setCallStatus(existingPeers.length ? 'Connecting…' : 'Waiting for someone to join…', existingPeers.length ? '' : 'waiting');
+    if (hadConnectedAudio) audioLost = false;
+    if (!audioLost) rejoinButton.hidden = true;
+    updateAudioStatus();
     // Chat signaling can be added alongside these room peer messages later.
     for (const peer of existingPeers) {
       const peerId = typeof peer === 'string' ? peer : (peer.id || peer.peerId);
       if (!peerId) continue;
-      if (localPeerId < peerId) await makeOffer(peerId);
-      else createPeerConnection(peerId);
+      const existingConnection = peerConnections.get(peerId);
+      if (existingConnection?.connectionState === 'connected') continue;
+      if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
+      else if (!existingConnection) createPeerConnection(peerId);
     }
   } else if (message.type === 'peer-joined') {
     const peerId = message.peerId || message.id;
     if (!peerId) return;
+    roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
+    clearTimeout(peerLeftTimers.get(peerId));
+    peerLeftTimers.delete(peerId);
     participants.set(peerId, { name: message.name || 'Guest', isLocal: false, muted: false, speaking: false });
     renderParticipants();
-    if (localPeerId < peerId) await makeOffer(peerId);
-    else createPeerConnection(peerId);
+    const existingConnection = peerConnections.get(peerId);
+    if (existingConnection?.connectionState === 'connected') return;
+    if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
+    else if (!existingConnection) createPeerConnection(peerId);
   } else if (message.type === 'offer') {
     const connection = createPeerConnection(message.from);
     await connection.setRemoteDescription({ ...message.description, sdp: mungeOpusSdp(message.description.sdp) });
@@ -660,50 +879,113 @@ async function handleSignal(message) {
     }
   } else if (message.type === 'peer-left') {
     const peerId = message.peerId || message.id;
-    disconnectAnalyser(peerId);
-    peerConnections.get(peerId)?.close();
-    peerConnections.delete(peerId);
-    remoteAudioByPeer.delete(peerId);
-    pendingIceCandidates.delete(peerId);
-    participants.delete(peerId);
-    renderParticipants();
-    remoteAudio.srcObject = null;
-    setCallStatus(peerConnections.size ? 'Disconnected' : 'Waiting for someone to join…', peerConnections.size ? 'disconnected' : 'waiting');
+    if (!peerId) return;
+    const removePeer = () => {
+      peerLeftTimers.delete(peerId);
+      disconnectAnalyser(peerId);
+      peerConnections.get(peerId)?.close();
+      peerConnections.delete(peerId);
+      remoteAudioByPeer.delete(peerId);
+      pendingIceCandidates.delete(peerId);
+      participants.delete(peerId);
+      renderParticipants();
+      if (peerConnections.size === 0) remoteAudio.srcObject = null;
+      clearPeerRecovery(peerId);
+      iceRestartAttempts.delete(peerId);
+      updateAudioStatus();
+    };
+    if (message.reason === 'leave') removePeer();
+    else {
+      clearTimeout(peerLeftTimers.get(peerId));
+      peerLeftTimers.set(peerId, setTimeout(removePeer, 15000));
+      logWs(`peer ${String(peerId).slice(0, 12)} temporarily left signaling; waiting to resume`);
+    }
   } else if (message.type === 'error') {
     joinStatus.textContent = message.message;
     if (!localPeerId) await finishCall(false);
   }
 }
 
+function armPongTimeout(ws) {
+  clearTimeout(pongTimeoutTimer);
+  pongTimeoutTimer = setTimeout(() => {
+    if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+    const silence = Date.now() - lastServerMessageAt;
+    if (silence >= 45000) {
+      logWs(`pong timeout; no server message for ${Math.round(silence / 1000)}s`);
+      ws.close(4000, 'server message timeout');
+    } else armPongTimeout(ws);
+  }, 45000);
+}
+
+function scheduleReconnect() {
+  if (manuallyLeaving || !roomCode) return;
+  if (socketOpenedAt && Date.now() - socketOpenedAt >= 60000) reconnectAttempt = 0;
+  socketOpenedAt = 0;
+  const delays = [1000, 2000, 4000, 8000, 10000];
+  const delay = delays[Math.min(reconnectAttempt, delays.length - 1)];
+  reconnectAttempt += 1;
+  logWs(`reconnect attempt ${reconnectAttempt} in ${delay}ms`);
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(openSocket, delay);
+}
+
 function openSocket() {
   if (manuallyLeaving || !roomCode) return;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  socket = new WebSocket(`${scheme}//${location.host}`);
-  socket.addEventListener('open', () => {
-    if (!manuallyLeaving) send({ type: 'join', roomCode, name: localDisplayName });
+  let ws;
+  try { ws = new WebSocket(`${scheme}//${location.host}`); }
+  catch (error) {
+    logWs(`socket creation error=${error.message}`);
+    setServerStatus('Reconnecting');
+    scheduleReconnect();
+    return;
+  }
+  socket = ws;
+  setServerStatus('Reconnecting');
+  ws.addEventListener('open', () => {
+    if (socket !== ws || manuallyLeaving) return;
+    logWs('open');
+    socketOpenedAt = Date.now();
+    lastServerMessageAt = Date.now();
+    setServerStatus('Connected');
+    armPongTimeout(ws);
+    clearInterval(clientPingTimer);
+    clientPingTimer = setInterval(() => {
+      if (socket === ws && ws.readyState === WebSocket.OPEN) send({ type: 'ping' }, ws);
+    }, 20000);
+    send({ type: 'join', roomCode, name: localDisplayName, clientId });
   });
-  socket.addEventListener('message', async (event) => {
-    try { await handleSignal(JSON.parse(event.data)); }
-    catch (error) { console.error('Signaling error:', error); setCallStatus('Connection problem', 'disconnected'); }
-  });
-  socket.addEventListener('close', () => {
-    localPeerId = null;
-    closePeerConnections();
-    if (!manuallyLeaving) {
-      participants.clear();
-      participants.set('local', {
-        name: localDisplayName || 'Guest',
-        isLocal: true,
-        muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
-        speaking: false
-      });
-      renderParticipants();
-      setCallStatus('Disconnected — reconnecting…', 'disconnected');
-      clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(openSocket, 1500);
+  ws.addEventListener('message', async (event) => {
+    if (socket !== ws) return;
+    lastServerMessageAt = Date.now();
+    armPongTimeout(ws);
+    try {
+      const message = JSON.parse(event.data);
+      logWs(`recv ${message.type || 'unknown'}${message.from ? ` from=${String(message.from).slice(0, 12)}` : ''}`);
+      await handleSignal(message);
+    } catch (error) {
+      logWs(`message/handler error=${error.message}`);
     }
   });
-  socket.addEventListener('error', () => socket.close());
+  ws.addEventListener('close', (event) => {
+    logWs(`close code=${event.code} reason=${JSON.stringify(event.reason || '')}`);
+    if (socket !== ws) return;
+    socket = null;
+    clearInterval(clientPingTimer);
+    clientPingTimer = null;
+    clearTimeout(pongTimeoutTimer);
+    pongTimeoutTimer = null;
+    if (!manuallyLeaving) {
+      setServerStatus('Reconnecting');
+      updateAudioStatus();
+      scheduleReconnect();
+    }
+  });
+  ws.addEventListener('error', () => {
+    logWs('error');
+    if (socket === ws) ws.close();
+  });
 }
 
 async function updateAudioStats() {
@@ -751,36 +1033,56 @@ async function updateAudioStats() {
   } catch { /* Browsers may reject getStats; keep the UI quiet. */ }
 }
 
-async function finishCall(notifyServer = true) {
+async function resetCallState({ notifyServer = true, showJoinScreen = true } = {}) {
   manuallyLeaving = true;
+  reconnectAttempt = 0;
+  socketOpenedAt = 0;
   clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  clearInterval(clientPingTimer);
+  clientPingTimer = null;
+  clearTimeout(pongTimeoutTimer);
+  pongTimeoutTimer = null;
   clearInterval(statsTimer);
   statsTimer = null;
-  if (notifyServer) send({ type: 'leave' });
+  clearInterval(diagnosticStatsTimer);
+  diagnosticStatsTimer = null;
+  if (notifyServer && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' });
   if (socket) {
-    socket.onclose = null;
-    socket.close();
+    const oldSocket = socket;
     socket = null;
+    if (oldSocket.readyState === WebSocket.OPEN || oldSocket.readyState === WebSocket.CONNECTING) {
+      oldSocket.close(1000, showJoinScreen ? 'left call' : 'rejoining');
+    }
   }
   closePeerConnections();
   for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
   clearInterval(speakingTimer);
   speakingTimer = null;
-  if (audioContext && audioContext.state !== 'closed') {
-    try { await audioContext.close(); } catch { /* The context may already be closed. */ }
-  }
-  audioContext = null;
   clearParticipants();
   previousAudioStats.clear();
+  iceRestartAttempts.clear();
   localPeerId = null;
+  roomFirstPeerId = null;
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
   localStream = null;
   roomCode = '';
+  audioLost = false;
   muteButton.setAttribute('aria-pressed', 'false');
   muteButton.textContent = 'Mute';
-  callScreen.hidden = true;
-  joinScreen.hidden = false;
-  joinButton.disabled = false;
+  rejoinButton.hidden = true;
+  rejoinButton.disabled = false;
+  debugPanel.hidden = true;
+  debugToggle.setAttribute('aria-expanded', 'false');
+  if (showJoinScreen) {
+    callScreen.hidden = true;
+    joinScreen.hidden = false;
+    joinButton.disabled = false;
+  }
+}
+
+function finishCall(notifyServer = true) {
+  return resetCallState({ notifyServer, showJoinScreen: true });
 }
 
 async function changeSpeaker(deviceId) {
@@ -797,15 +1099,15 @@ async function changeSpeaker(deviceId) {
   }
 }
 
-joinForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  setLocalDisplayName();
-  void resumeSharedAudioContext();
-  roomCode = roomInput.value.trim();
-  if (!roomCode) return;
-  joinStatus.textContent = '';
-  joinButton.disabled = true;
+async function startCall(targetRoom, targetName, { rejoin = false } = {}) {
+  roomCode = targetRoom;
+  localDisplayName = targetName || guestName();
   manuallyLeaving = false;
+  audioLost = false;
+  rejoinButton.hidden = true;
+  setServerStatus('Connecting');
+  setAudioStatus('Connecting', 'connecting');
+  void resumeSharedAudioContext();
   try {
     const currentTrack = localStream?.getAudioTracks()[0];
     if (!currentTrack || currentTrack.readyState !== 'live') {
@@ -817,6 +1119,7 @@ joinForm.addEventListener('submit', async (event) => {
     await resumeSharedAudioContext();
     if (localStream) createAnalyser('local', localStream);
     startSpeakingMonitor();
+    startPeerDiagnostics();
     participants.clear();
     participants.set('local', {
       name: localDisplayName,
@@ -828,17 +1131,54 @@ joinForm.addEventListener('submit', async (event) => {
     activeRoom.textContent = roomCode;
     joinScreen.hidden = true;
     callScreen.hidden = false;
-    setCallStatus('Connecting…', '');
+    setAudioStatus('Connecting', 'connecting');
     statsLine.textContent = '';
     statsTimer = setInterval(updateAudioStats, 2000);
     openSocket();
+    return true;
   } catch (error) {
-    roomCode = '';
-    joinButton.disabled = false;
-    joinStatus.textContent = error.name === 'NotAllowedError'
+    const message = error.name === 'NotAllowedError'
       ? 'Microphone access was denied. Allow microphone access and try again.'
       : 'Could not access the microphone. Check your device and try again.';
+    if (rejoin) {
+      setAudioStatus('Audio lost', 'failed');
+      rejoinButton.hidden = false;
+      rejoinButton.disabled = false;
+      showDeviceMessage(message);
+    } else {
+      roomCode = '';
+      joinButton.disabled = false;
+      joinStatus.textContent = message;
+      manuallyLeaving = true;
+    }
+    return false;
   }
+}
+
+async function rejoinCall() {
+  const previousRoom = roomCode;
+  const previousName = localDisplayName;
+  rejoinButton.disabled = true;
+  void resumeSharedAudioContext();
+  await resetCallState({ notifyServer: true, showJoinScreen: false });
+  roomInput.value = previousRoom;
+  activeRoom.textContent = previousRoom;
+  joinScreen.hidden = true;
+  callScreen.hidden = false;
+  setServerStatus('Reconnecting');
+  setAudioStatus('Connecting', 'connecting');
+  const started = await startCall(previousRoom, previousName, { rejoin: true });
+  if (!started) rejoinButton.disabled = false;
+}
+
+joinForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  setLocalDisplayName();
+  const targetRoom = roomInput.value.trim();
+  if (!targetRoom) return;
+  joinStatus.textContent = '';
+  joinButton.disabled = true;
+  await startCall(targetRoom, localDisplayName);
 });
 
 muteButton.addEventListener('click', () => {
@@ -855,6 +1195,13 @@ muteButton.addEventListener('click', () => {
 displayNameInput.addEventListener('input', saveDisplayName);
 
 leaveButton.addEventListener('click', () => finishCall());
+rejoinButton.addEventListener('click', () => { void rejoinCall(); });
+debugToggle.addEventListener('click', () => {
+  debugPanel.hidden = !debugPanel.hidden;
+  debugToggle.setAttribute('aria-expanded', String(!debugPanel.hidden));
+  if (!debugPanel.hidden) debugLog.scrollTop = debugLog.scrollHeight;
+});
+copyDebugButton.addEventListener('click', () => { void copyDebugLog(); });
 
 settingsOpenButtons.forEach((button) => {
   button.addEventListener('click', () => openAudioSettings(button));
