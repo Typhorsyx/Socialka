@@ -8,6 +8,8 @@ const MAX_ROOM_SIZE = 4;
 const HOST_GRACE_MS = 30000;
 const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_COOLDOWN_MS = 30000;
+const MUSIC_MAX_SECONDS = 86400;
+const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
@@ -62,6 +64,44 @@ function publicRoomSettings(room) {
   };
 }
 
+function cleanMusicText(value, max) {
+  if (typeof value !== 'string') return '';
+  return Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, max).join('').trim();
+}
+
+function clampNumber(value, min, max) {
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
+}
+
+// Only the DJ's playback status lives on the server (no audio, no file names beyond the title).
+function sanitizeMusicState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    title: cleanMusicText(raw.title, 120),
+    nextTitle: cleanMusicText(raw.nextTitle, 120),
+    playing: raw.playing === true,
+    position: clampNumber(raw.position, 0, MUSIC_MAX_SECONDS),
+    duration: clampNumber(raw.duration, 0, MUSIC_MAX_SECONDS),
+    index: Math.floor(clampNumber(raw.index, 0, 999)),
+    queueCount: Math.floor(clampNumber(raw.queueCount, 0, 999)),
+    updatedAt: Date.now()
+  };
+}
+
+function publicMusic(room) {
+  const dj = room.music.djId ? room.members.get(room.music.djId) : null;
+  let state = room.music.state;
+  if (!dj || !state) state = null;
+  else if (state.playing) state = { ...state, position: Math.min(state.duration || MUSIC_MAX_SECONDS, state.position + (Date.now() - state.updatedAt) / 1000) };
+  if (state) { state = { ...state }; delete state.updatedAt; }
+  return { djId: dj ? dj.peerId : null, djName: dj ? dj.name : '', state };
+}
+
+function broadcastMusicDj(room) {
+  const message = { type: 'music-dj', music: publicMusic(room) };
+  for (const member of onlineMembers(room)) send(member.socket, message);
+}
+
 app.get('/sw.js', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
   res.type('application/javascript').sendFile(path.join(__dirname, 'public', 'sw.js'));
@@ -113,8 +153,11 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
     rooms.delete(room.code);
     return;
   }
+  const djLeft = room.music.djId === peerId;
+  if (djLeft) room.music = { djId: null, state: null };
   const hostSummary = transferHostIfNeeded(room);
   broadcastRoomSettings(room, hostSummary);
+  if (djLeft) broadcastMusicDj(room);
 }
 
 function removeFromRoom(socket, reason = 'leave') {
@@ -163,6 +206,7 @@ function createRoomRecord(code, options, hostId) {
     locked: false,
     defaultMode: options.defaultMode,
     hostId,
+    music: { djId: null, state: null },
     members: new Map()
   };
 }
@@ -176,7 +220,8 @@ function joinMessage(room, member, peers, resumed, created = false) {
     peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name })),
     firstPeerId: room.members.keys().next().value || member.peerId,
     resumed,
-    settings: publicRoomSettings(room)
+    settings: publicRoomSettings(room),
+    music: publicMusic(room)
   };
 }
 
@@ -408,6 +453,48 @@ function handleKick(socket, message) {
   console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
 }
 
+function handleMusicClaim(socket) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before using music.' });
+  const { room, member } = context;
+  const current = room.music.djId ? room.members.get(room.music.djId) : null;
+  const currentOnline = Boolean(current?.socket);
+  if (current && currentOnline && current.peerId !== member.peerId && room.hostId !== member.peerId) {
+    return send(socket, { type: 'error', code: 'dj-taken', message: `${current.name} is already the DJ.` });
+  }
+  if (current?.peerId === member.peerId) return broadcastMusicDj(room);
+  room.music = { djId: member.peerId, state: null };
+  console.log(`[music] dj ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastMusicDj(room);
+}
+
+function handleMusicRelease(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (room.music.djId !== member.peerId) return;
+  room.music = { djId: null, state: null };
+  console.log(`[music] release ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastMusicDj(room);
+}
+
+function handleMusicState(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (room.music.djId !== member.peerId) return;
+  const now = Date.now();
+  if (socket.lastMusicStateAt && now - socket.lastMusicStateAt < MUSIC_STATE_MIN_INTERVAL_MS) return;
+  socket.lastMusicStateAt = now;
+  const state = sanitizeMusicState(message.state);
+  if (!state) return;
+  room.music.state = state;
+  const relay = publicMusic(room).state;
+  for (const peer of onlineMembers(room)) {
+    if (peer.peerId !== member.peerId) send(peer.socket, { type: 'music-state', state: relay });
+  }
+}
+
 wss.on('connection', (socket) => {
   socket.peerId = randomUUID();
   socket.roomCode = null;
@@ -441,6 +528,9 @@ wss.on('connection', (socket) => {
     if (message.type === 'join') return handleJoinRoom(socket, message);
     if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
     if (message.type === 'kick') return handleKick(socket, message);
+    if (message.type === 'music-claim') return handleMusicClaim(socket);
+    if (message.type === 'music-release') return handleMusicRelease(socket);
+    if (message.type === 'music-state') return handleMusicState(socket, message);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');

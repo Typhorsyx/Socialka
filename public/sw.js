@@ -1,5 +1,5 @@
-// Bumped for the Stage 7 room creation and settings client.
-const CACHE_VERSION = 'socialka-stage-7';
+// Bumped for the Stage 8a music player client.
+const CACHE_VERSION = 'socialka-stage-8a';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

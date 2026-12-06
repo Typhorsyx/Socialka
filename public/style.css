@@ -136,6 +136,48 @@ button:disabled { cursor: wait; opacity: .65; }
 .check-row { display: flex; align-items: center; gap: 9px; margin: 14px 0; font-size: 12px; }
 .check-row input { width: 18px; min-height: 18px; margin: 0; accent-color: var(--accent); }
 .leave-button { background: #4a292e; color: #ffd9d9; }
+.participant-dj { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; background: #3a3320; color: #f3d494; font-size: 10px; font-weight: 700; }
+.music-panel { margin: 0 0 18px; border: 1px solid #303b49; border-radius: 14px; background: #141923; }
+.music-panel > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 0 14px; color: #d9dce3; font-size: 14px; font-weight: 650; cursor: pointer; list-style: none; }
+.music-panel > summary::-webkit-details-marker { display: none; }
+.music-panel > summary::after { content: '▾'; color: var(--muted); }
+.music-panel[open] > summary::after { content: '▴'; }
+.music-summary-title { flex: 0 0 auto; }
+.music-summary-status { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 500; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.music-body { padding: 0 14px 14px; }
+.music-dj-line { margin: 0 0 10px; color: #cbd2dc; font-size: 13px; line-height: 1.45; }
+.music-role-actions { display: grid; gap: 8px; margin-bottom: 12px; }
+.music-role-actions .small-action { width: 100%; }
+.music-now { display: grid; gap: 6px; margin-bottom: 12px; padding: 11px 12px; border: 1px solid #35404c; border-radius: 12px; background: #10151d; }
+.music-title { overflow-wrap: anywhere; color: #f3f4f7; font-size: 15px; }
+.music-meta, .music-time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.music-progress { height: 5px; overflow: hidden; border-radius: 3px; background: #2a323e; }
+.music-progress span { display: block; width: 0; height: 100%; background: var(--accent); }
+.music-slider { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.music-slider span { flex: 0 0 112px; }
+.music-slider input[type="range"], .music-seek { width: 100%; min-width: 0; min-height: 28px; padding: 0; border: 0; outline: 0; background: transparent; box-shadow: none; accent-color: var(--accent); }
+.music-seek { margin: 2px 0 10px; }
+.music-transport { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 8px; margin: 4px 0 8px; }
+.music-transport .small-action { min-height: 44px; font-size: 14px; }
+.music-play { border-color: #68766f; background: #28352f; color: var(--accent); }
+.music-hint { margin: 6px 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.music-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 6px; }
+.music-section-heading h3 { margin: 0; color: #d9dce3; font-size: 13px; }
+.music-section-heading .small-action { min-height: 34px; padding: 0 10px; }
+.music-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.music-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 5px 6px 5px 10px; border: 1px solid #35404c; border-radius: 10px; background: #10151d; }
+.music-row.is-current { border-color: #68766f; background: #1b2a25; }
+.music-empty { color: var(--muted); font-size: 12px; }
+.music-row-title { flex: 1; min-width: 0; min-height: 34px; padding: 0; overflow: hidden; background: transparent; color: #e4e8ee; font-size: 13px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.music-row-info { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.music-row-name { overflow: hidden; color: #e4e8ee; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.music-row-info small { color: var(--muted); font-size: 10px; }
+.music-row-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+.music-row-action { min-height: 34px; padding: 0 9px; border: 1px solid #414957; background: #252d38; color: #e5e9ef; font-size: 11px; }
+.music-row-action.danger { background: #4a292e; color: #ffd9d9; }
+.music-status { min-height: 16px; margin: 10px 0 0; color: var(--accent); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.music-status.is-error { color: #ffb4ad; }
+
 #display-name { margin-bottom: 15px; }
 audio { display: none; }
 footer { padding-top: 18px; color: #778092; text-align: center; font-size: 12px; }

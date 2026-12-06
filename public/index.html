@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/music.js" defer></script>
 </head>
 <body>
   <main class="app-shell">
@@ -73,6 +74,40 @@
       <p id="room-toast" class="room-toast" role="status" aria-live="polite"></p>
       <h2 class="participants-heading">Participants</h2>
       <div id="participants-list" class="participants-list" aria-label="Participants"></div>
+      <details id="music-panel" class="music-panel">
+        <summary><span class="music-summary-title">Music</span><span id="music-summary-status" class="music-summary-status">No DJ</span></summary>
+        <div class="music-body">
+          <p id="music-dj-line" class="music-dj-line"></p>
+          <div class="music-role-actions">
+            <button id="music-claim-button" class="small-action" type="button">Become DJ</button>
+            <button id="music-release-button" class="small-action" type="button" hidden>Stop being DJ</button>
+          </div>
+          <div id="music-now" class="music-now" hidden>
+            <strong id="music-title" class="music-title"></strong>
+            <span id="music-meta" class="music-meta"></span>
+            <div class="music-progress" aria-hidden="true"><span id="music-progress-fill"></span></div>
+            <span id="music-time" class="music-time">0:00 / --:--</span>
+          </div>
+          <label class="music-slider"><span>Music volume</span><input id="music-volume" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)"></label>
+          <div id="music-dj-controls" class="music-dj-controls" hidden>
+            <div class="music-transport">
+              <button id="music-prev" class="small-action" type="button">Prev</button>
+              <button id="music-play" class="small-action music-play" type="button">Play</button>
+              <button id="music-next" class="small-action" type="button">Next</button>
+            </div>
+            <input id="music-seek" class="music-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" disabled>
+            <label class="music-slider"><span>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone"></label>
+            <p class="music-hint">Use headphones so the music does not leak into your microphone.</p>
+            <div class="music-section-heading"><h3>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" hidden>Clear</button></div>
+            <ol id="music-queue" class="music-list"></ol>
+            <div class="music-section-heading"><h3>Library</h3><button id="music-add-button" class="small-action" type="button">Add music files</button></div>
+            <input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
+            <p id="music-library-info" class="music-hint"></p>
+            <div id="music-library" class="music-list"></div>
+            <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </details>
       <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
       <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
         <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
@@ -166,7 +201,7 @@
         <div id="room-settings-members" class="room-settings-members"></div>
       </section>
     </div>
-    <footer>Calls are made directly between participants.</footer>
+    <footer>Calls and music are sent directly between participants.</footer>
   </main>
 </body>
 </html>

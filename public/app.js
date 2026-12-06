@@ -28,6 +28,30 @@ const AUDIO_MODES = {
 // TURN servers can be added here when the deployment needs relay connectivity.
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
+// Stage 8a music: a second audio transceiver per peer carries the DJ's music (stereo Opus).
+const MUSIC_BITRATE = 128000;
+const MUSIC_JITTER_MS = 300;
+// connection -> { mic, music } transceivers. Order matters: both sides create mic first, music second.
+const peerParts = new WeakMap();
+
+// The offerer adds the music transceiver; the answerer adopts the one that arrived in the offer.
+function ensureMusicTransceiver(connection, canCreate) {
+  const parts = peerParts.get(connection);
+  if (!parts) return null;
+  if (parts.music) return parts.music;
+  let transceiver = connection.getTransceivers().find((item) => item !== parts.mic && item.receiver.track?.kind === 'audio');
+  if (transceiver) {
+    transceiver.direction = 'sendrecv';
+    try { transceiver.sender.setStreams?.(musicSignalStream); } catch { /* setStreams is optional. */ }
+  } else if (canCreate) {
+    transceiver = connection.addTransceiver('audio', { direction: 'sendrecv', streams: [musicSignalStream] });
+  }
+  if (!transceiver) return null;
+  parts.music = transceiver;
+  musicOnTransceiversReady(connection);
+  return transceiver;
+}
+const musicSignalStream = new MediaStream();
 
 const joinScreen = document.querySelector('#join-screen');
 const callScreen = document.querySelector('#call-screen');
@@ -382,6 +406,12 @@ function renderParticipants() {
       hostBadge.textContent = 'Host';
       details.append(hostBadge);
     }
+    if (musicIsDj(id)) {
+      const djBadge = document.createElement('span');
+      djBadge.className = 'participant-dj';
+      djBadge.textContent = 'DJ';
+      details.append(djBadge);
+    }
     if (participant.isLocal) {
       const you = document.createElement('span');
       you.className = 'participant-you';
@@ -687,7 +717,7 @@ function speakerSelectionSupported() {
 
 async function applySpeakerOutput(deviceId = selectedSpeakerId) {
   if (!speakerSelectionSupported()) return;
-  const targets = new Set(remoteAudioByPeer.values());
+  const targets = new Set([...remoteAudioByPeer.values(), ...(typeof musicOutputElements !== 'undefined' ? musicOutputElements : [])]);
   await Promise.all(Array.from(targets, (audio) => audio.setSinkId(deviceId || '')));
 }
 
@@ -877,7 +907,8 @@ async function replaceLocalStream(nextStream) {
   const replaced = [];
   try {
     for (const connection of peerConnections.values()) {
-      const senders = connection.getSenders().filter((item) => item.track?.kind === 'audio');
+      const parts = peerParts.get(connection);
+      const senders = parts ? [parts.mic.sender] : connection.getSenders().filter((item) => item.track?.kind === 'audio');
       for (const sender of senders) {
         await sender.replaceTrack(nextTrack);
         replaced.push(sender);
@@ -940,11 +971,28 @@ async function changeMicrophone(deviceId, { showError = true } = {}) {
 }
 
 function mungeOpusSdp(sdp, mode = selectedMode) {
-  // Change only the requested Opus fmtp keys before local offer/answer setup.
+  // The first audio m-line is the microphone (selected mode); the second is the DJ's music (always stereo).
   if (!sdp) return sdp;
   const lines = sdp.split('\r\n');
+  const starts = [];
+  lines.forEach((line, index) => { if (line.startsWith('m=')) starts.push(index); });
+  const result = lines.slice(0, starts[0] ?? lines.length);
+  let audioIndex = 0;
+  starts.forEach((startIndex, position) => {
+    const section = lines.slice(startIndex, starts[position + 1] ?? lines.length);
+    if (section[0].startsWith('m=audio')) {
+      result.push(...mungeOpusSection(section, audioIndex === 0 ? mode : 'highQuality'));
+      audioIndex += 1;
+    } else result.push(...section);
+  });
+  return result.join('\r\n');
+}
+
+function mungeOpusSection(lines, mode) {
+  // Change only the requested Opus fmtp keys within one audio m-line.
+  lines = lines.slice();
   const opus = lines.find((line) => /^a=rtpmap:\d+ opus\/48000(?:\/\d+)?$/i.test(line));
-  if (!opus) return sdp;
+  if (!opus) return lines;
   const payload = opus.match(/^a=rtpmap:(\d+)/i)[1];
   const fmtpIndex = lines.findIndex((line) => line.startsWith(`a=fmtp:${payload} `) || line === `a=fmtp:${payload}`);
   const values = { useinbandfec: '1', usedtx: '0' };
@@ -976,18 +1024,21 @@ function mungeOpusSdp(sdp, mode = selectedMode) {
     }
     lines[fmtpIndex] = `${prefix}${leading}${changed.join(';')}`;
   }
-  return lines.join('\r\n');
+  return lines;
 }
 
 async function applyAudioBitrate(connection, mode = selectedMode) {
   try {
-    const bitrate = AUDIO_MODES[mode].maxBitrate;
-    for (const sender of connection.getSenders()) {
-      if (sender.track?.kind !== 'audio') continue;
+    const parts = peerParts.get(connection);
+    const targets = parts
+      ? [[parts.mic.sender, AUDIO_MODES[mode].maxBitrate], ...(parts.music ? [[parts.music.sender, MUSIC_BITRATE]] : [])]
+      : connection.getSenders().filter((sender) => sender.track?.kind === 'audio').map((sender) => [sender, AUDIO_MODES[mode].maxBitrate]);
+    for (const [sender, bitrate] of targets) {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
       for (const encoding of parameters.encodings) encoding.maxBitrate = bitrate;
-      await sender.setParameters(parameters);
+      try { await sender.setParameters(parameters); }
+      catch (error) { console.warn('Could not set audio bitrate:', error); }
     }
   } catch (error) {
     console.warn('Could not set audio bitrate:', error);
@@ -1266,6 +1317,7 @@ function handlePageResume(source) {
   if (!roomCode || manuallyLeaving) return;
   logPc(`page resumed event=${source}`);
   void resumeSharedAudioContext();
+  musicOnPageResume();
   startKeepAliveAudio();
   void acquireWakeLock();
   void checkLocalTrackHealth(source);
@@ -1303,7 +1355,7 @@ function setupPhoneCallHint() {
 
 async function logPeerStats(peerId, connection) {
   try {
-    const report = await connection.getStats();
+    const report = await getVoiceStats(connection);
     const stats = Array.from(report.values());
     const transport = stats.find((stat) => stat.type === 'transport' && stat.selectedCandidatePairId);
     const selectedPair = transport
@@ -1352,7 +1404,7 @@ async function updateDropoutDiagnostics() {
   const peerRows = [];
   for (const [peerId, connection] of peerConnections) {
     try {
-      const report = await connection.getStats();
+      const report = await getVoiceStats(connection);
       const stats = Array.from(report.values());
       const inbound = stats.filter((item) => item.type === 'inbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
       const outbound = stats.filter((item) => item.type === 'outbound-rtp' && (item.kind === 'audio' || item.mediaType === 'audio'));
@@ -1404,6 +1456,7 @@ async function updateDropoutDiagnostics() {
         outboundFields.push(`codec=Opus DTX=${fmtp.usedtx === undefined ? 'unknown' : fmtp.usedtx === '0' ? 'off' : 'on'} FEC=${fmtp.useinbandfec === undefined ? 'unknown' : fmtp.useinbandfec === '1' ? 'on' : 'off'}`);
         for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate', 'useinbandfec', 'usedtx']) if (fmtp[key] !== undefined) outboundFields.push(`${key}=${fmtp[key]}`);
       }
+      void musicDiagnostics(peerId, connection);
       logPc(`audio diagnostics peer=${String(peerId).slice(0, 12)} inbound{${details.join(' ') || 'unavailable'}} outbound{${outboundFields.join(' ') || 'unavailable'}}`);
     } catch (error) {
       const name = participants.get(peerId)?.name || String(peerId).slice(0, 12);
@@ -1437,6 +1490,7 @@ function closePeerConnections() {
   for (const connection of peerConnections.values()) connection.close();
   peerConnections.clear();
   for (const peerId of Array.from(remoteAudioByPeer.keys())) removeRemoteAudioElement(peerId);
+  musicClearAllRemote();
   offerInitiatedPeers.clear();
   remoteVolumes.clear();
   pendingIceCandidates.clear();
@@ -1454,7 +1508,10 @@ function createPeerConnection(peerId) {
   const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   peerConnections.set(peerId, connection);
   createRemoteAudioElement(peerId);
-  for (const track of localStream.getTracks()) connection.addTrack(track, localStream);
+  // The microphone must be added with addTrack: only such transceivers are matched with an incoming offer.
+  const micSender = connection.addTrack(localStream.getAudioTracks()[0], localStream);
+  const micTransceiver = connection.getTransceivers().find((item) => item.sender === micSender);
+  peerParts.set(connection, { mic: micTransceiver, music: null });
   applyPlaybackBuffer(connection);
   applyAudioBitrate(connection);
   updatePeerParticipantState(peerId, 'Connecting');
@@ -1464,7 +1521,14 @@ function createPeerConnection(peerId) {
   connection.onicecandidate = ({ candidate }) => {
     if (candidate) send({ type: 'ice', target: peerId, candidate });
   };
-  connection.ontrack = ({ streams }) => {
+  connection.ontrack = (event) => {
+    const parts = peerParts.get(connection);
+    if (parts && event.transceiver && event.transceiver !== parts.mic) {
+      applyPlaybackBuffer(connection);
+      musicHandleRemoteTrack(peerId, event);
+      return;
+    }
+    const { streams } = event;
     if (streams[0]) {
       applyPlaybackBuffer(connection);
       const audio = createRemoteAudioElement(peerId);
@@ -1519,7 +1583,9 @@ function applyPlaybackBuffer(connection) {
   try {
     for (const receiver of connection.getReceivers()) {
       if (receiver.track?.kind !== 'audio' || !('jitterBufferTarget' in receiver)) continue;
-      receiver.jitterBufferTarget = PLAYBACK_BUFFER_MS[selectedPlaybackBuffer];
+      // Music tolerates (and benefits from) a larger buffer than voice.
+      const isMusic = Boolean(peerParts.get(connection)?.music) && receiver === peerParts.get(connection).music.receiver;
+      receiver.jitterBufferTarget = isMusic ? Math.max(PLAYBACK_BUFFER_MS[selectedPlaybackBuffer], MUSIC_JITTER_MS) : PLAYBACK_BUFFER_MS[selectedPlaybackBuffer];
       applied = true;
     }
   } catch (error) { logPc(`playback buffer apply failed error=${error?.message || 'unavailable'}`); }
@@ -1540,6 +1606,7 @@ async function makeOffer(peerId) {
   offerInitiatedPeers.add(peerId);
   const connection = createPeerConnection(peerId);
   try {
+    ensureMusicTransceiver(connection, true);
     const offer = await connection.createOffer();
     await connection.setLocalDescription({ type: offer.type, sdp: mungeOpusSdp(offer.sdp) });
     send({ type: 'offer', target: peerId, description: connection.localDescription });
@@ -1595,6 +1662,7 @@ async function handleSignal(message) {
       });
     }
     renderParticipants();
+    musicApplyRoomMusic(message.music);
     if (hadConnectedAudio) audioLost = false;
     if (!audioLost) rejoinButton.hidden = true;
     updateAudioStatus();
@@ -1630,6 +1698,10 @@ async function handleSignal(message) {
       showRoomToast(message.summary);
     }
     updateMediaSessionMetadata();
+  } else if (message.type === 'music-dj') {
+    musicApplyRoomMusic(message.music);
+  } else if (message.type === 'music-state') {
+    musicApplyState(message.state);
   } else if (message.type === 'kicked') {
     const reason = message.message || 'You were removed from this room by the host.';
     await finishCall(false);
@@ -1638,6 +1710,7 @@ async function handleSignal(message) {
     const connection = createPeerConnection(message.from);
     updatePeerParticipantState(message.from, 'Connecting');
     await connection.setRemoteDescription(message.description);
+    ensureMusicTransceiver(connection, false);
     await applyPendingIce(message.from, connection);
     const answer = await connection.createAnswer();
     await connection.setLocalDescription({ type: answer.type, sdp: mungeOpusSdp(answer.sdp) });
@@ -1657,8 +1730,10 @@ async function handleSignal(message) {
   } else if (message.type === 'peer-left') {
     const peerId = message.peerId || message.id;
     if (!peerId) return;
+    musicOnPeerLeft(peerId, message.reason);
     const removePeer = () => {
       peerLeftTimers.delete(peerId);
+      musicRemoveRemote(peerId);
       disconnectAnalyser(peerId);
       peerConnections.get(peerId)?.close();
       peerConnections.delete(peerId);
@@ -1743,7 +1818,7 @@ function openSocket() {
     armPongTimeout(ws);
     try {
       const message = JSON.parse(event.data);
-      logWs(`recv ${message.type || 'unknown'}${message.from ? ` from=${String(message.from).slice(0, 12)}` : ''}`);
+      if (message.type !== 'music-state') logWs(`recv ${message.type || 'unknown'}${message.from ? ` from=${String(message.from).slice(0, 12)}` : ''}`);
       await handleSignal(message);
     } catch (error) {
       logWs(`message/handler error=${error.message}`);
@@ -1777,7 +1852,7 @@ async function updateAudioStats() {
   try {
     for (const [peerId, connection] of peerConnections) {
       try {
-        const report = await connection.getStats();
+        const report = await getVoiceStats(connection);
         const codecs = new Map();
         for (const stat of report.values()) {
           if (stat.type === 'codec' && stat.mimeType?.toLowerCase().startsWith('audio/')) codecs.set(stat.id, stat);
@@ -1844,6 +1919,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
       oldSocket.close(1000, showJoinScreen ? 'left call' : 'rejoining');
     }
   }
+  musicResetForCall();
   closePeerConnections();
   for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
   clearInterval(speakingTimer);
