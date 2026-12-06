@@ -1,5 +1,5 @@
-// Bumped for the Stage 8a music player client.
-const CACHE_VERSION = 'socialka-stage-8a';
+// Bumped for the Stage 8a music player and redesigned multilingual client.
+const CACHE_VERSION = 'socialka-stage-8a-ui';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

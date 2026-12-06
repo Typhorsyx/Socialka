@@ -78,8 +78,8 @@ function musicFormatTime(seconds) {
 }
 
 function musicFormatSize(bytes) {
-  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} ${t('MB')}`;
+  return `${Math.max(1, Math.round(bytes / 1024))} ${t('KB')}`;
 }
 
 function musicSetStatus(text, isError = false) {
@@ -107,7 +107,7 @@ let musicDbPromise = null;
 function musicDb() {
   if (!musicDbPromise) {
     musicDbPromise = new Promise((resolve, reject) => {
-      if (!('indexedDB' in window)) { reject(new Error('This browser cannot store music files.')); return; }
+      if (!('indexedDB' in window)) { reject(new Error(t('This browser cannot store music files.'))); return; }
       const request = indexedDB.open(MUSIC_DB_NAME, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -115,7 +115,7 @@ function musicDb() {
         if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('Could not open the music library.'));
+      request.onerror = () => reject(request.error || new Error(t('Could not open the music library.')));
     }).catch((error) => { musicDbPromise = null; throw error; });
   }
   return musicDbPromise;
@@ -124,7 +124,7 @@ function musicDb() {
 function idbRequest(request) {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Storage request failed.'));
+    request.onerror = () => reject(request.error || new Error(t('Storage request failed.')));
   });
 }
 
@@ -155,8 +155,8 @@ async function libraryAdd(file, duration) {
     transaction.objectStore('tracks').put(meta);
     transaction.objectStore('blobs').put(file, meta.id);
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error('Could not save the file.'));
-    transaction.onabort = () => reject(transaction.error || new Error('Not enough storage space.'));
+    transaction.onerror = () => reject(transaction.error || new Error(t('Could not save the file.')));
+    transaction.onabort = () => reject(transaction.error || new Error(t('Not enough storage space.')));
   });
   return meta;
 }
@@ -168,8 +168,8 @@ async function libraryRemove(id) {
     transaction.objectStore('tracks').delete(id);
     transaction.objectStore('blobs').delete(id);
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error('Could not delete the file.'));
-    transaction.onabort = () => reject(transaction.error || new Error('Could not delete the file.'));
+    transaction.onerror = () => reject(transaction.error || new Error(t('Could not delete the file.')));
+    transaction.onabort = () => reject(transaction.error || new Error(t('Could not delete the file.')));
   });
 }
 
@@ -369,7 +369,7 @@ function djLoadSavedQueue() {
 
 function djEnsureGraph() {
   const ctx = audioContext;
-  if (!ctx || ctx.state === 'closed') throw new Error('The audio engine is not ready yet. Try again in a moment.');
+  if (!ctx || ctx.state === 'closed') throw new Error(t('The audio engine is not ready yet. Try again in a moment.'));
   const existing = djState.graph;
   if (existing && existing.ctx === ctx) return existing;
   if (existing) djDestroyGraph();
@@ -439,8 +439,8 @@ function djBindElement(el) {
   el.addEventListener('ended', () => { void djAdvance(); });
   el.addEventListener('error', () => {
     if (!el.currentSrc && !el.getAttribute('src')) return;
-    const title = djState.library.get(djState.currentId)?.name || 'This file';
-    musicSetStatus(`${title} could not be played on this device.`, true);
+    const title = djState.library.get(djState.currentId)?.name || t('This file');
+    musicSetStatus(t('{name} could not be played on this device.', { name: title }), true);
     logPc(`music element error code=${el.error?.code ?? '?'} message=${JSON.stringify(el.error?.message || '')}`);
   });
 }
@@ -453,7 +453,7 @@ async function djStart() {
     djEnsureGraph();
     djAttachAll();
   } catch (error) {
-    musicSetStatus(error.message || 'Could not start the music engine.', true);
+    musicSetStatus(error.message || t('Could not start the music engine.'), true);
     logPc(`music engine failed error=${error?.message || 'unknown error'}`);
   }
   djState.queue = djLoadSavedQueue();
@@ -489,7 +489,7 @@ async function djRefreshLibrary() {
     djState.queue = djState.queue.filter((id) => djState.library.has(id));
     if (djState.queue.length !== before) djSaveQueue();
   } catch (error) {
-    musicSetStatus(error.message || 'Could not open the music library.', true);
+    musicSetStatus(error.message || t('Could not open the music library.'), true);
   }
   renderDjLibrary();
   renderDjQueue();
@@ -530,12 +530,12 @@ async function djLoadIndex(index, { autoplay = false } = {}) {
   const token = ++djState.loadToken;
   let blob;
   try { blob = await libraryGetBlob(id); } catch (error) {
-    musicSetStatus(error.message || 'Could not read the file.', true);
+    musicSetStatus(error.message || t('Could not read the file.'), true);
     return false;
   }
   if (token !== djState.loadToken || !djState.active) return false;
   if (!blob) {
-    musicSetStatus(`${meta.name} is missing from the library.`, true);
+    musicSetStatus(t('{name} is missing from the library.', { name: meta.name }), true);
     return false;
   }
   let graph;
@@ -556,7 +556,7 @@ async function djLoadIndex(index, { autoplay = false } = {}) {
       await resumeSharedAudioContext();
       await graph.el.play();
     } catch (error) {
-      if (error?.name !== 'AbortError') musicSetStatus('Tap Play to start the music.', true);
+      if (error?.name !== 'AbortError') musicSetStatus(t('Tap Play to start the music.'), true);
     }
   }
   djScheduleBroadcast();
@@ -567,7 +567,7 @@ async function djTogglePlay() {
   if (!djState.active) return;
   await resumeSharedAudioContext();
   if (!djState.currentId) {
-    if (!djState.queue.length) { musicSetStatus('Add a track to the queue first.'); return; }
+    if (!djState.queue.length) { musicSetStatus(t('Add a track to the queue first.')); return; }
     await djLoadIndex(0, { autoplay: true });
     return;
   }
@@ -575,14 +575,14 @@ async function djTogglePlay() {
   if (!el) return;
   if (el.paused || el.ended) {
     if (el.ended) el.currentTime = 0;
-    try { await el.play(); } catch (error) { if (error?.name !== 'AbortError') musicSetStatus('Could not start playback.', true); }
+    try { await el.play(); } catch (error) { if (error?.name !== 'AbortError') musicSetStatus(t('Could not start playback.'), true); }
   } else el.pause();
 }
 
 async function djNext() {
   if (!djState.active) return;
   if (djState.index + 1 < djState.queue.length) await djLoadIndex(djState.index + 1, { autoplay: true });
-  else musicSetStatus('This is the last track in the queue.');
+  else musicSetStatus(t('This is the last track in the queue.'));
 }
 
 async function djPrevious() {
@@ -681,7 +681,7 @@ async function djDeleteFromLibrary(id) {
   try {
     await libraryRemove(id);
   } catch (error) {
-    musicSetStatus(error.message || 'Could not delete the file.', true);
+    musicSetStatus(error.message || t('Could not delete the file.'), true);
     return;
   }
   djState.library.delete(id);
@@ -701,24 +701,24 @@ async function djAddFiles(fileList) {
     try { await navigator.storage?.persist?.(); } catch { /* Persistence is a best-effort hint. */ }
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
-      musicSetStatus(`Adding ${i + 1} of ${files.length}: ${file.name}`);
-      if (!(file.type.startsWith('audio/') || MUSIC_FILE_EXTENSIONS.test(file.name))) { problems.push(`${file.name}: not an audio file`); continue; }
+      musicSetStatus(t('Adding {i} of {n}: {name}', { i: i + 1, n: files.length, name: file.name }));
+      if (!(file.type.startsWith('audio/') || MUSIC_FILE_EXTENSIONS.test(file.name))) { problems.push(`${file.name}: ${t('not an audio file')}`); continue; }
       const duration = await probeAudioDuration(file);
-      if (duration < 0) { problems.push(`${file.name}: this device cannot play this format`); continue; }
+      if (duration < 0) { problems.push(`${file.name}: ${t('this device cannot play this format')}`); continue; }
       try {
         const meta = await libraryAdd(file, duration);
         djState.library.set(meta.id, meta);
         added += 1;
         renderDjLibrary();
       } catch (error) {
-        problems.push(`${file.name}: ${error?.name === 'QuotaExceededError' ? 'not enough storage space' : (error?.message || 'could not be saved')}`);
+        problems.push(`${file.name}: ${error?.name === 'QuotaExceededError' ? t('not enough storage space') : (error?.message || t('could not be saved'))}`);
       }
     }
   } finally {
     musicAddButton.disabled = false;
     musicFileInput.value = '';
   }
-  const summary = `Added ${added} of ${files.length} file${files.length === 1 ? '' : 's'}.`;
+  const summary = t('Files added: {added} of {n}.', { added, n: files.length });
   musicSetStatus(problems.length ? `${summary} ${problems.join('; ')}` : summary, problems.length > 0);
 }
 
@@ -789,35 +789,35 @@ function renderMusicProgress() {
 function renderMusic() {
   if (!musicPanel) return;
   const local = isLocalDj();
-  const djName = music.djId ? (participants.get(music.djId)?.name || music.djName || 'Someone') : '';
+  const djName = music.djId ? (participants.get(music.djId)?.name || music.djName || t('Someone')) : '';
   const state = musicCurrentState();
   const hasTrack = Boolean(state?.title);
 
-  if (!music.djId) musicDjLine.textContent = 'Nobody is the DJ. Become the DJ to play music for everyone.';
-  else if (local) musicDjLine.textContent = 'You are the DJ. Everyone hears your music on a separate track from your voice.';
-  else musicDjLine.textContent = `${djName} is the DJ.`;
+  if (!music.djId) musicDjLine.textContent = t('Nobody is the DJ. Become the DJ to play music for everyone.');
+  else if (local) musicDjLine.textContent = t('You are the DJ. Everyone hears your music on a separate track from your voice.');
+  else musicDjLine.textContent = t('{name} is the DJ.', { name: djName });
 
   musicClaimButton.hidden = local || Boolean(music.djId && !musicIsHost());
-  musicClaimButton.textContent = music.djId ? 'Take over as DJ (host)' : 'Become DJ';
+  musicClaimButton.textContent = t(music.djId ? 'Take over as DJ (host)' : 'Become DJ');
   musicReleaseButton.hidden = !local;
   musicDjControls.hidden = !local;
 
   musicNow.hidden = !hasTrack;
   if (hasTrack) {
     musicTitle.textContent = state.title;
-    const bits = [state.playing ? 'Playing' : 'Paused'];
-    if (state.queueCount > 1) bits.push(`track ${state.index + 1} of ${state.queueCount}`);
-    if (state.nextTitle) bits.push(`next: ${state.nextTitle}`);
+    const bits = [t(state.playing ? 'Playing' : 'Paused')];
+    if (state.queueCount > 1) bits.push(t('track {a} of {b}', { a: state.index + 1, b: state.queueCount }));
+    if (state.nextTitle) bits.push(t('next: {title}', { title: state.nextTitle }));
     musicMeta.textContent = bits.join(' · ');
   }
 
-  if (!music.djId) musicSummaryStatus.textContent = 'No DJ';
-  else if (hasTrack) musicSummaryStatus.textContent = `${state.playing ? 'Playing' : 'Paused'}: ${state.title}`;
-  else musicSummaryStatus.textContent = local ? 'You are the DJ' : `DJ: ${djName}`;
+  if (!music.djId) musicSummaryStatus.textContent = t('No DJ');
+  else if (hasTrack) musicSummaryStatus.textContent = t(state.playing ? 'Playing: {title}' : 'Paused: {title}', { title: state.title });
+  else musicSummaryStatus.textContent = local ? t('You are the DJ') : t('DJ: {name}', { name: djName });
 
   if (local) {
     const playing = Boolean(state?.playing);
-    musicPlayButton.textContent = playing ? 'Pause' : 'Play';
+    musicPlayButton.textContent = t(playing ? 'Pause' : 'Play');
     musicSeek.disabled = !hasTrack || !(state.duration > 0);
   }
   renderMusicProgress();
@@ -840,7 +840,7 @@ function renderDjQueue() {
   if (!djState.queue.length) {
     const empty = document.createElement('li');
     empty.className = 'music-empty';
-    empty.textContent = 'The queue is empty. Add tracks from the library below.';
+    empty.textContent = t('The queue is empty. Add tracks from the library below.');
     musicQueueList.append(empty);
     return;
   }
@@ -848,8 +848,8 @@ function renderDjQueue() {
     const meta = djState.library.get(id);
     const item = document.createElement('li');
     item.className = `music-row${position === djState.index ? ' is-current' : ''}`;
-    const title = musicButton(`${position + 1}. ${meta?.name || 'Missing file'}`, 'music-row-title', () => { void djLoadIndex(position, { autoplay: true }); });
-    const remove = musicButton('✕', 'music-row-action', () => { void djRemoveFromQueue(position); }, `Remove ${meta?.name || 'track'} from the queue`);
+    const title = musicButton(`${position + 1}. ${meta?.name || t('Missing file')}`, 'music-row-title', () => { void djLoadIndex(position, { autoplay: true }); });
+    const remove = musicButton('✕', 'music-row-action', () => { void djRemoveFromQueue(position); }, t('Remove {name} from the queue', { name: meta?.name || t('track') }));
     item.append(title, remove);
     musicQueueList.append(item);
   });
@@ -860,7 +860,7 @@ function renderDjLibrary() {
   musicLibraryList.replaceChildren();
   const items = Array.from(djState.library.values());
   const total = items.reduce((sum, item) => sum + (item.size || 0), 0);
-  musicLibraryInfo.textContent = items.length ? `${items.length} file${items.length === 1 ? '' : 's'} · ${musicFormatSize(total)} stored on this device` : 'No files yet. Files stay on this device.';
+  musicLibraryInfo.textContent = items.length ? t('{files} · {size} stored on this device', { files: tn('files', items.length), size: musicFormatSize(total) }) : t('No files yet. Files stay on this device.');
   for (const meta of items) {
     const item = document.createElement('div');
     item.className = 'music-row';
@@ -875,9 +875,9 @@ function renderDjLibrary() {
     const actions = document.createElement('span');
     actions.className = 'music-row-actions';
     actions.append(
-      musicButton('Play', 'music-row-action', () => { void djPlayNow(meta.id); }, `Play ${meta.name} now`),
-      musicButton('+ Queue', 'music-row-action', () => djEnqueue(meta.id), `Add ${meta.name} to the queue`),
-      musicButton('Delete', 'music-row-action danger', () => { void djDeleteFromLibrary(meta.id); }, `Delete ${meta.name} from the library`)
+      musicButton(t('Play'), 'music-row-action', () => { void djPlayNow(meta.id); }, t('Play {name} now', { name: meta.name })),
+      musicButton(t('+ Queue'), 'music-row-action', () => djEnqueue(meta.id), t('Add {name} to the queue', { name: meta.name })),
+      musicButton(t('Delete'), 'music-row-action danger', () => { void djDeleteFromLibrary(meta.id); }, t('Delete {name} from the library', { name: meta.name }))
     );
     item.append(info, actions);
     musicLibraryList.append(item);

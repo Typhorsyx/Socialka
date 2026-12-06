@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#10131b">
+  <meta name="theme-color" content="#15122b">
   <meta name="description" content="Simple private voice calls by room code.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Socialka">
@@ -13,74 +13,87 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/music.js" defer></script>
 </head>
 <body>
+  <div class="bg-glow" aria-hidden="true"><span></span><span></span><span></span></div>
   <main class="app-shell">
-    <header class="brand"><span class="brand-mark" aria-hidden="true">◖</span><span>Socialka</span></header>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">◖</span><span>Socialka</span></div>
+      <div class="topbar-actions">
+        <select id="language-select" class="lang-select" aria-label="Language" data-i18n-attr="aria-label">
+          <option value="uk">UA</option>
+          <option value="en">EN</option>
+          <option value="ru">RU</option>
+        </select>
+        <button class="icon-button" type="button" data-open-audio-settings aria-label="Settings" data-i18n-attr="aria-label">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h0A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v0a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
 
     <section id="join-screen" class="panel" aria-labelledby="join-title">
-      <p class="eyebrow">PRIVATE VOICE ROOM</p>
-      <h1 id="join-title">Talk, simply.</h1>
-      <p class="intro">Create a private room or join by code.</p>
-      <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
-      <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
-        <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
-        <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false">High quality</button>
-      </div>
-      <p class="mode-hint" data-mode-hint hidden>Use headphones: echo cancellation is off.</p>
-      <label for="display-name">Your name</label>
-      <input id="display-name" name="display-name" type="text" autocomplete="name" maxlength="20" placeholder="Your name (optional)">
-      <div class="room-actions">
-        <button id="show-join-form" class="secondary-button room-action" type="button" aria-pressed="true">Join room</button>
-        <button id="show-create-form" class="secondary-button room-action" type="button" aria-pressed="false">Create room</button>
+      <p class="eyebrow" data-i18n>Private voice room</p>
+      <h1 id="join-title" data-i18n>Talk, simply.</h1>
+      <p class="intro" data-i18n>Create a private room or join by code.</p>
+      <label for="display-name" data-i18n>Your name</label>
+      <input id="display-name" name="display-name" type="text" autocomplete="name" maxlength="20" placeholder="Your name (optional)" data-i18n-attr="placeholder">
+      <div class="room-actions segmented" role="group">
+        <button id="show-join-form" class="room-action" type="button" aria-pressed="true" data-i18n>Join room</button>
+        <button id="show-create-form" class="room-action" type="button" aria-pressed="false" data-i18n>Create room</button>
       </div>
       <form id="join-form">
-        <label for="room-code">Room code</label>
-        <input id="room-code" name="room-code" type="text" autocomplete="off" autocapitalize="characters" maxlength="64" placeholder="e.g. 7KQ3HZ" required>
+        <label for="room-code" data-i18n>Room code</label>
+        <input id="room-code" name="room-code" type="text" autocomplete="off" autocapitalize="characters" maxlength="64" placeholder="e.g. 7KQ3HZ" data-i18n-attr="placeholder" required>
         <div id="join-password-field" class="room-password-field" hidden>
-          <label for="join-password">Room password</label>
+          <label for="join-password" data-i18n>Room password</label>
           <input id="join-password" name="join-password" type="password" autocomplete="current-password" maxlength="128">
         </div>
-        <button id="join-button" class="primary-button" type="submit">Join room</button>
+        <button id="join-button" class="primary-button" type="submit" data-i18n>Join room</button>
       </form>
       <form id="create-form" hidden>
-        <label for="create-room-name">Room name <span class="optional-label">optional</span></label>
-        <input id="create-room-name" type="text" maxlength="40" placeholder="Room name">
-        <label for="create-room-limit">Participant limit</label>
-        <select id="create-room-limit"><option value="4" selected>4 participants</option><option value="3">3 participants</option><option value="2">2 participants</option></select>
-        <label for="create-room-password">Password <span class="optional-label">optional</span></label>
-        <input id="create-room-password" type="password" autocomplete="new-password" maxlength="128" placeholder="No password">
-        <label for="create-default-mode">Default audio mode</label>
-        <select id="create-default-mode"><option value="voice">Voice</option><option value="highQuality">High quality</option></select>
-        <button id="create-button" class="primary-button" type="submit">Create room</button>
+        <label for="create-room-name"><span data-i18n>Room name</span> <span class="optional-label" data-i18n>optional</span></label>
+        <input id="create-room-name" type="text" maxlength="40" placeholder="Room name" data-i18n-attr="placeholder">
+        <details class="more-options">
+          <summary data-i18n>More options</summary>
+          <label for="create-room-limit" data-i18n>Participant limit</label>
+          <select id="create-room-limit"><option value="4" selected data-i18n>4 participants</option><option value="3" data-i18n>3 participants</option><option value="2" data-i18n>2 participants</option></select>
+          <label for="create-room-password"><span data-i18n>Password</span> <span class="optional-label" data-i18n>optional</span></label>
+          <input id="create-room-password" type="password" autocomplete="new-password" maxlength="128" placeholder="No password" data-i18n-attr="placeholder">
+          <label for="create-default-mode" data-i18n>Sound quality</label>
+          <select id="create-default-mode"><option value="voice" data-i18n>Voice</option><option value="highQuality" data-i18n>High quality</option></select>
+        </details>
+        <button id="create-button" class="primary-button" type="submit" data-i18n>Create room</button>
       </form>
       <p id="join-status" class="message" role="status" aria-live="polite"></p>
+      <p class="join-note" data-i18n>Friends join with the code or the invite link. Sound goes directly between you.</p>
     </section>
 
     <section id="call-screen" class="panel call-panel" aria-labelledby="call-title" hidden>
-      <p class="eyebrow">VOICE ROOM</p>
-      <h1 id="call-title">In the call</h1>
-      <div class="call-room-header">
-        <p class="room-label"><span id="active-room-name"></span><small>Code <strong id="active-room"></strong></small></p>
-        <span id="participant-count" class="participant-count">1 participant</span>
+      <h1 id="call-title" class="visually-hidden" data-i18n>In the call</h1>
+      <div class="call-top">
+        <p class="room-label"><span id="active-room-name"></span><small><span data-i18n>Code</span> <strong id="active-room"></strong></small></p>
+        <span id="status-pill" class="status-pill connecting"><span class="status-pill-dot"></span><span id="status-pill-text">Connecting</span></span>
       </div>
-      <div class="invite-actions">
-        <button id="copy-room-code" class="small-action" type="button">Copy code</button>
-        <button id="copy-invite-link" class="small-action" type="button">Copy invite link</button>
+      <div class="invite-card">
+        <div class="invite-text"><strong data-i18n>Invite friends</strong><span data-i18n>Send them the link or the code. That is all they need.</span></div>
+        <div class="invite-actions">
+          <button id="copy-invite-link" class="invite-primary" type="button" data-i18n>Copy invite link</button>
+          <button id="copy-room-code" class="invite-secondary" type="button" data-i18n>Copy code</button>
+        </div>
       </div>
-      <button id="room-settings-button" class="settings-button room-settings-button" type="button">Room settings</button>
       <p id="room-toast" class="room-toast" role="status" aria-live="polite"></p>
-      <h2 class="participants-heading">Participants</h2>
-      <div id="participants-list" class="participants-list" aria-label="Participants"></div>
+      <div class="section-head"><h2 class="participants-heading" data-i18n>Participants</h2><span id="participant-count" class="participant-count">1 participant</span></div>
+      <div id="participants-list" class="participants-list" aria-label="Participants" data-i18n-attr="aria-label"></div>
       <details id="music-panel" class="music-panel">
-        <summary><span class="music-summary-title">Music</span><span id="music-summary-status" class="music-summary-status">No DJ</span></summary>
+        <summary><span class="music-summary-title" data-i18n>Music</span><span id="music-summary-status" class="music-summary-status">No DJ</span></summary>
         <div class="music-body">
           <p id="music-dj-line" class="music-dj-line"></p>
           <div class="music-role-actions">
-            <button id="music-claim-button" class="small-action" type="button">Become DJ</button>
-            <button id="music-release-button" class="small-action" type="button" hidden>Stop being DJ</button>
+            <button id="music-claim-button" class="small-action" type="button" data-i18n>Become DJ</button>
+            <button id="music-release-button" class="small-action" type="button" hidden data-i18n>Stop being DJ</button>
           </div>
           <div id="music-now" class="music-now" hidden>
             <strong id="music-title" class="music-title"></strong>
@@ -88,19 +101,19 @@
             <div class="music-progress" aria-hidden="true"><span id="music-progress-fill"></span></div>
             <span id="music-time" class="music-time">0:00 / --:--</span>
           </div>
-          <label class="music-slider"><span>Music volume</span><input id="music-volume" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)"></label>
+          <label class="music-slider"><span data-i18n>Music volume</span><input id="music-volume" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)" data-i18n-attr="aria-label"></label>
           <div id="music-dj-controls" class="music-dj-controls" hidden>
             <div class="music-transport">
-              <button id="music-prev" class="small-action" type="button">Prev</button>
-              <button id="music-play" class="small-action music-play" type="button">Play</button>
-              <button id="music-next" class="small-action" type="button">Next</button>
+              <button id="music-prev" class="small-action" type="button" data-i18n>Prev</button>
+              <button id="music-play" class="small-action music-play" type="button" data-i18n>Play</button>
+              <button id="music-next" class="small-action" type="button" data-i18n>Next</button>
             </div>
-            <input id="music-seek" class="music-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" disabled>
-            <label class="music-slider"><span>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone"></label>
-            <p class="music-hint">Use headphones so the music does not leak into your microphone.</p>
-            <div class="music-section-heading"><h3>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" hidden>Clear</button></div>
+            <input id="music-seek" class="music-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" data-i18n-attr="aria-label" disabled>
+            <label class="music-slider"><span data-i18n>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone" data-i18n-attr="aria-label"></label>
+            <p class="music-hint" data-i18n>Use headphones so the music does not leak into your microphone.</p>
+            <div class="music-section-heading"><h3 data-i18n>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" data-i18n hidden>Clear</button></div>
             <ol id="music-queue" class="music-list"></ol>
-            <div class="music-section-heading"><h3>Library</h3><button id="music-add-button" class="small-action" type="button">Add music files</button></div>
+            <div class="music-section-heading"><h3 data-i18n>Library</h3><button id="music-add-button" class="small-action" type="button" data-i18n>Add music files</button></div>
             <input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
             <p id="music-library-info" class="music-hint"></p>
             <div id="music-library" class="music-list"></div>
@@ -108,100 +121,129 @@
           </div>
         </div>
       </details>
-      <button class="settings-button" type="button" data-open-audio-settings><span aria-hidden="true">⚙</span> Audio settings</button>
-      <div class="mode-picker" role="radiogroup" aria-label="Audio quality">
-        <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true">Voice</button>
-        <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false">High quality</button>
-      </div>
-      <p class="mode-hint" data-mode-hint hidden>Use headphones: echo cancellation is off.</p>
       <p id="mode-error" class="mode-error" role="status" aria-live="polite"></p>
-      <div class="call-state">
-        <div class="connection-status"><span>Server</span><strong id="server-status" class="status-value">Connecting</strong></div>
-        <div class="connection-status"><span class="status-dot"></span><span>Audio</span><strong id="call-status" class="status-value" role="status" aria-live="polite">Connecting</strong></div>
-      </div>
-      <div class="audio-stats-group" aria-live="off">
-        <p id="audio-stats" class="audio-stats"></p>
-        <p id="dropout-stats" class="audio-stats dropout-stats">loss — · jitter — ms · buffer — ms · concealed —%</p>
-      </div>
-      <div class="call-controls">
-        <button id="mute-button" class="secondary-button" type="button" aria-pressed="false">Mute</button>
-        <button id="leave-button" class="leave-button" type="button">Leave call</button>
-      </div>
-      <p id="background-status" class="background-status" aria-live="off">Background: Media Session off · keep-alive off</p>
       <aside id="battery-hint" class="battery-hint" hidden>
-        <span>Allow background work to help keep calls active.</span>
-        <button id="allow-background-button" class="battery-action" type="button">Allow background work</button>
-        <button id="dismiss-battery-hint" class="battery-dismiss" type="button">Not now</button>
+        <span data-i18n>Allow background work to help keep calls active.</span>
+        <button id="allow-background-button" class="battery-action" type="button" data-i18n>Allow background work</button>
+        <button id="dismiss-battery-hint" class="battery-dismiss" type="button" data-i18n>Not now</button>
       </aside>
       <p id="phone-call-hint" class="phone-call-hint" hidden></p>
-      <button id="rejoin-button" class="rejoin-button" type="button" hidden>Rejoin</button>
-      <button id="debug-toggle" class="debug-toggle" type="button" aria-expanded="false" aria-controls="debug-panel">Debug</button>
-      <section id="debug-panel" class="debug-panel" aria-label="Connection debug log" hidden>
-        <div class="debug-heading">
-          <strong>Connection log</strong>
-          <button id="copy-debug-log" class="debug-copy" type="button">Copy log</button>
-        </div>
-        <div id="peer-debug-stats" class="peer-debug-stats" aria-live="off"></div>
-        <pre id="debug-log" aria-live="off"></pre>
-        <p id="debug-copy-status" class="debug-copy-status" role="status" aria-live="polite"></p>
-      </section>
+      <button id="rejoin-button" class="rejoin-button" type="button" data-i18n hidden>Rejoin</button>
       <div id="remote-audios" class="remote-audios" aria-hidden="true"></div>
+      <div class="call-bar">
+        <button id="mute-button" class="secondary-button" type="button" aria-pressed="false" data-i18n>Mute</button>
+        <button id="leave-button" class="leave-button" type="button" data-i18n>Leave call</button>
+      </div>
     </section>
+
     <div id="audio-settings" class="settings-overlay" hidden>
       <div class="settings-backdrop" data-close-audio-settings></div>
       <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="settings-heading">
-          <h2 id="settings-title">Audio settings</h2>
-          <button id="settings-close" class="settings-close" type="button" aria-label="Close audio settings">×</button>
+          <h2 id="settings-title" data-i18n>Settings</h2>
+          <button id="settings-close" class="settings-close" type="button" aria-label="Close settings" data-i18n-attr="aria-label">×</button>
         </div>
-        <div class="settings-field">
-          <label for="microphone-select">Microphone</label>
-          <select id="microphone-select"><option value="">System default</option></select>
+        <div class="settings-scroll">
+          <section class="settings-group">
+            <h3 data-i18n>Language</h3>
+            <div class="mode-picker lang-picker" role="radiogroup" aria-label="Language" data-i18n-attr="aria-label">
+              <button class="mode-option" type="button" role="radio" data-language="uk" aria-checked="false">Українська</button>
+              <button class="mode-option" type="button" role="radio" data-language="en" aria-checked="false">English</button>
+              <button class="mode-option" type="button" role="radio" data-language="ru" aria-checked="false">Русский</button>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 data-i18n>Sound</h3>
+            <span class="buffer-label" data-i18n>Sound quality</span>
+            <div class="mode-picker" role="radiogroup" aria-label="Sound quality" data-i18n-attr="aria-label">
+              <button class="mode-option" type="button" role="radio" data-audio-mode="voice" aria-checked="true" data-i18n>Voice</button>
+              <button class="mode-option" type="button" role="radio" data-audio-mode="highQuality" aria-checked="false" data-i18n>High quality</button>
+            </div>
+            <p class="settings-hint" data-i18n>Voice: clear speech, works on any connection. High quality: richer sound for music, needs a good connection and headphones.</p>
+            <p class="mode-hint" data-mode-hint hidden data-i18n>Use headphones: echo cancellation is off.</p>
+            <div class="settings-field">
+              <label for="microphone-select" data-i18n>Microphone</label>
+              <select id="microphone-select"><option value="" data-i18n>System default</option></select>
+            </div>
+            <div class="settings-field">
+              <label for="speaker-select" data-i18n>Speaker</label>
+              <select id="speaker-select"><option value="" data-i18n>System default</option></select>
+            </div>
+            <p id="device-hint" class="settings-hint" role="status" aria-live="polite"></p>
+            <p id="speaker-hint" class="settings-hint" role="status" aria-live="polite" hidden></p>
+            <div id="playback-buffer-picker" class="buffer-settings" hidden>
+              <span class="buffer-label" data-i18n>Playback buffer</span>
+              <div class="mode-picker buffer-picker" role="radiogroup" aria-label="Playback buffer" data-i18n-attr="aria-label">
+                <button class="mode-option" type="button" role="radio" data-playback-buffer="low" aria-checked="true" data-i18n>Low latency</button>
+                <button class="mode-option" type="button" role="radio" data-playback-buffer="balanced" aria-checked="false" data-i18n>Balanced</button>
+                <button class="mode-option" type="button" role="radio" data-playback-buffer="stable" aria-checked="false" data-i18n>Stable</button>
+              </div>
+              <p class="settings-hint" data-i18n>If words get cut off or the sound crackles, choose Stable.</p>
+            </div>
+            <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="settings-room-group" class="settings-group" hidden>
+            <h3 data-i18n>Room</h3>
+            <button id="room-settings-button" class="settings-row-button" type="button" data-i18n>Room settings and participants</button>
+          </section>
+
+          <details class="settings-group advanced">
+            <summary data-i18n>Advanced</summary>
+            <div class="call-state" data-call-only>
+              <div class="connection-status"><span data-i18n>Server</span><strong id="server-status" class="status-value">Connecting</strong></div>
+              <div class="connection-status"><span class="status-dot"></span><span data-i18n>Audio</span><strong id="call-status" class="status-value" role="status" aria-live="polite">Connecting</strong></div>
+            </div>
+            <div class="audio-stats-group" aria-live="off" data-call-only>
+              <p id="audio-stats" class="audio-stats"></p>
+              <p id="dropout-stats" class="audio-stats dropout-stats">loss — · jitter — ms · buffer — ms · concealed —%</p>
+            </div>
+            <p id="background-status" class="background-status" aria-live="off" data-call-only>Background: Media Session off · keep-alive off</p>
+            <button id="debug-toggle" class="debug-toggle" type="button" aria-expanded="false" aria-controls="debug-panel" data-i18n>Connection log</button>
+            <section id="debug-panel" class="debug-panel" aria-label="Connection debug log" hidden>
+              <div class="debug-heading">
+                <strong data-i18n>Connection log</strong>
+                <button id="copy-debug-log" class="debug-copy" type="button" data-i18n>Copy log</button>
+              </div>
+              <div id="peer-debug-stats" class="peer-debug-stats" aria-live="off"></div>
+              <pre id="debug-log" aria-live="off"></pre>
+              <p id="debug-copy-status" class="debug-copy-status" role="status" aria-live="polite"></p>
+            </section>
+          </details>
         </div>
-        <div class="settings-field">
-          <label for="speaker-select">Speaker</label>
-          <select id="speaker-select"><option value="">System default</option></select>
-        </div>
-        <p id="device-hint" class="settings-hint" role="status" aria-live="polite"></p>
-        <p id="speaker-hint" class="settings-hint" role="status" aria-live="polite" hidden></p>
-        <div id="playback-buffer-picker" class="buffer-settings" hidden>
-          <span class="buffer-label">Playback buffer</span>
-          <div class="mode-picker buffer-picker" role="radiogroup" aria-label="Playback buffer">
-            <button class="mode-option" type="button" role="radio" data-playback-buffer="low" aria-checked="true">Low latency</button>
-            <button class="mode-option" type="button" role="radio" data-playback-buffer="balanced" aria-checked="false">Balanced</button>
-            <button class="mode-option" type="button" role="radio" data-playback-buffer="stable" aria-checked="false">Stable</button>
-          </div>
-        </div>
-        <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
       </section>
     </div>
+
     <div id="room-settings-panel" class="settings-overlay" hidden>
       <div class="settings-backdrop" data-close-room-settings></div>
       <section class="settings-sheet room-settings-sheet" role="dialog" aria-modal="true" aria-labelledby="room-settings-title">
         <div class="settings-heading">
-          <h2 id="room-settings-title">Room settings</h2>
-          <button id="room-settings-close" class="settings-close" type="button" aria-label="Close room settings">×</button>
+          <h2 id="room-settings-title" data-i18n>Room settings</h2>
+          <button id="room-settings-close" class="settings-close" type="button" aria-label="Close room settings" data-i18n-attr="aria-label">×</button>
         </div>
-        <div id="room-settings-readonly" class="room-readonly" hidden></div>
-        <div id="host-room-settings" hidden>
-          <label for="room-settings-name">Room name</label>
-          <input id="room-settings-name" type="text" maxlength="40">
-          <label for="room-settings-limit">Participant limit</label>
-          <select id="room-settings-limit"><option value="2">2 participants</option><option value="3">3 participants</option><option value="4">4 participants</option></select>
-          <label for="room-settings-mode">Default audio mode</label>
-          <select id="room-settings-mode"><option value="voice">Voice</option><option value="highQuality">High quality</option></select>
-          <label for="room-settings-password">Set or change password</label>
-          <input id="room-settings-password" type="password" autocomplete="new-password" maxlength="128" placeholder="Leave blank to keep current password">
-          <label class="check-row"><input id="remove-room-password" type="checkbox"> Remove room password</label>
-          <label class="check-row"><input id="room-locked" type="checkbox"> Lock room (prevent new participants)</label>
-          <button id="save-room-settings" class="primary-button" type="button">Save changes</button>
-          <p id="room-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+        <div class="settings-scroll">
+          <div id="room-settings-readonly" class="room-readonly" hidden></div>
+          <div id="host-room-settings" hidden>
+            <label for="room-settings-name" data-i18n>Room name</label>
+            <input id="room-settings-name" type="text" maxlength="40">
+            <label for="room-settings-limit" data-i18n>Participant limit</label>
+            <select id="room-settings-limit"><option value="2" data-i18n>2 participants</option><option value="3" data-i18n>3 participants</option><option value="4" data-i18n>4 participants</option></select>
+            <label for="room-settings-mode" data-i18n>Sound quality</label>
+            <select id="room-settings-mode"><option value="voice" data-i18n>Voice</option><option value="highQuality" data-i18n>High quality</option></select>
+            <label for="room-settings-password" data-i18n>Set or change password</label>
+            <input id="room-settings-password" type="password" autocomplete="new-password" maxlength="128" placeholder="Leave blank to keep current password" data-i18n-attr="placeholder">
+            <label class="check-row"><input id="remove-room-password" type="checkbox"> <span data-i18n>Remove room password</span></label>
+            <label class="check-row"><input id="room-locked" type="checkbox"> <span data-i18n>Lock room (prevent new participants)</span></label>
+            <button id="save-room-settings" class="primary-button" type="button" data-i18n>Save changes</button>
+            <p id="room-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+          </div>
+          <h3 class="room-members-heading" data-i18n>Participants</h3>
+          <div id="room-settings-members" class="room-settings-members"></div>
         </div>
-        <h3 class="room-members-heading">Participants</h3>
-        <div id="room-settings-members" class="room-settings-members"></div>
       </section>
     </div>
-    <footer>Calls and music are sent directly between participants.</footer>
+    <footer data-i18n>Calls and music are sent directly between participants.</footer>
   </main>
 </body>
 </html>

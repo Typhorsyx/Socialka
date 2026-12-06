@@ -123,8 +123,8 @@ function send(socket, message) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
-function broadcastRoomSettings(room, summary = '', changedBy = null) {
-  const message = { type: 'room-settings', settings: publicRoomSettings(room), summary, changedBy };
+function broadcastRoomSettings(room, summary = '', changedBy = null, summaryItems = []) {
+  const message = { type: 'room-settings', settings: publicRoomSettings(room), summary, summaryItems, changedBy };
   for (const member of onlineMembers(room)) send(member.socket, message);
 }
 
@@ -325,7 +325,7 @@ function handleJoinRoom(socket, message) {
   const wasDisconnected = Boolean(existingMember && !existingMember.socket);
   if (!resumed) {
     if (room.locked) return send(socket, { type: 'error', code: 'room-locked', message: 'This room is locked. Nobody new can join right now.' });
-    if (room.members.size >= room.maxParticipants) return send(socket, { type: 'error', code: 'room-full', message: `This room is full (maximum ${room.maxParticipants} people).` });
+    if (room.members.size >= room.maxParticipants) return send(socket, { type: 'error', code: 'room-full', message: `This room is full (maximum ${room.maxParticipants} people).`, params: { max: room.maxParticipants } });
     if (room.password) {
       if (Date.now() < socket.passwordBlockedUntil) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords. Wait 30 seconds before trying again.' });
       const password = typeof message.password === 'string' ? message.password.trim() : '';
@@ -402,7 +402,7 @@ function handleRoomSettings(socket, message) {
   }
   if (Object.hasOwn(message, 'maxParticipants')) {
     if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be 2, 3 or 4.' });
-    if (message.maxParticipants < room.members.size) return send(socket, { type: 'error', code: 'limit-too-small', message: `The limit cannot be lower than the current ${room.members.size} participants.` });
+    if (message.maxParticipants < room.members.size) return send(socket, { type: 'error', code: 'limit-too-small', message: `The limit cannot be lower than the current ${room.members.size} participants.`, params: { count: room.members.size } });
     next.maxParticipants = message.maxParticipants;
   }
   if (Object.hasOwn(message, 'locked')) {
@@ -425,17 +425,19 @@ function handleRoomSettings(socket, message) {
   }
 
   const summaries = [];
-  if (next.name !== undefined && next.name !== room.name) { room.name = next.name; summaries.push('Host changed the room name.'); }
-  if (next.maxParticipants !== undefined && next.maxParticipants !== room.maxParticipants) { room.maxParticipants = next.maxParticipants; summaries.push(`Host changed the room limit to ${next.maxParticipants}.`); }
-  if (next.locked !== undefined && next.locked !== room.locked) { room.locked = next.locked; summaries.push(`Host ${room.locked ? 'locked' : 'unlocked'} the room.`); }
-  if (next.defaultMode !== undefined && next.defaultMode !== room.defaultMode) { room.defaultMode = next.defaultMode; summaries.push(`Host changed the default audio mode to ${next.defaultMode === 'voice' ? 'Voice' : 'High quality'}.`); }
+  const summaryItems = [];
+  if (next.name !== undefined && next.name !== room.name) { room.name = next.name; summaries.push('Host changed the room name.'); summaryItems.push({ code: 'name' }); }
+  if (next.maxParticipants !== undefined && next.maxParticipants !== room.maxParticipants) { room.maxParticipants = next.maxParticipants; summaries.push(`Host changed the room limit to ${next.maxParticipants}.`); summaryItems.push({ code: 'limit', value: next.maxParticipants }); }
+  if (next.locked !== undefined && next.locked !== room.locked) { room.locked = next.locked; summaries.push(`Host ${room.locked ? 'locked' : 'unlocked'} the room.`); summaryItems.push({ code: room.locked ? 'locked' : 'unlocked' }); }
+  if (next.defaultMode !== undefined && next.defaultMode !== room.defaultMode) { room.defaultMode = next.defaultMode; summaries.push(`Host changed the default audio mode to ${next.defaultMode === 'voice' ? 'Voice' : 'High quality'}.`); summaryItems.push({ code: next.defaultMode === 'voice' ? 'mode-voice' : 'mode-high' }); }
   if (nextPassword !== room.password) {
     room.password = nextPassword;
     summaries.push(room.password ? 'Host changed the room password.' : 'Host removed the room password.');
+    summaryItems.push({ code: room.password ? 'password-set' : 'password-removed' });
   }
-  if (!summaries.length) summaries.push('Room settings saved.');
+  if (!summaries.length) { summaries.push('Room settings saved.'); summaryItems.push({ code: 'saved' }); }
   console.log(`[room] settings ${room.code} ${String(member.peerId).slice(0, 12)} ${summaries.join(' ')}`);
-  broadcastRoomSettings(room, summaries.join(' '), member.peerId);
+  broadcastRoomSettings(room, summaries.join(' '), member.peerId, summaryItems);
 }
 
 function handleKick(socket, message) {
@@ -460,7 +462,7 @@ function handleMusicClaim(socket) {
   const current = room.music.djId ? room.members.get(room.music.djId) : null;
   const currentOnline = Boolean(current?.socket);
   if (current && currentOnline && current.peerId !== member.peerId && room.hostId !== member.peerId) {
-    return send(socket, { type: 'error', code: 'dj-taken', message: `${current.name} is already the DJ.` });
+    return send(socket, { type: 'error', code: 'dj-taken', message: `${current.name} is already the DJ.`, params: { name: current.name } });
   }
   if (current?.peerId === member.peerId) return broadcastMusicDj(room);
   room.music = { djId: member.peerId, state: null };

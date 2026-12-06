@@ -41,6 +41,12 @@ The signaling server and browser exchange heartbeats and reconnect with backoff 
 
 During calls, Socialka requests a screen wake lock where the browser supports it and checks microphone health when the page returns to the foreground. **Audio settings** includes a playback buffer choice (Low latency, Balanced or Stable) on browsers that support receiver jitter-buffer targets. The Debug panel also reports inbound packet loss, jitter, buffering and concealment, plus outbound Opus settings and bitrate, to help diagnose audio dropouts.
 
+## Interface and languages
+
+The app is available in Ukrainian, English and Russian. The language is chosen automatically from the browser, can be changed from the header (UA / EN / RU) or in Settings, and is remembered on the device. All texts live in `public/i18n.js` (the English text is the key). To add a language, add a dictionary there and its code to `I18N_LANGUAGES` and the header select.
+
+**Settings** (gear in the header, in the lobby and in a call): language, sound quality (Voice / High quality), microphone, speaker, playback buffer, room settings and participants (only in a call), and an Advanced section with connection details and the connection log. The call screen itself only has the room, invite, participants, music, and the Mute / Leave buttons.
+
 ## Music player (stage 8a)
 
 In a call, open **Music**. One participant at a time is the **DJ** (tap **Become DJ**; the host can take the role over). The DJ adds audio files (mp3, m4a, ogg, wav, flac, ...) to a library that is stored on their own device in IndexedDB, builds a queue, and controls play/pause, previous/next and seeking. The music travels on a dedicated second audio track of every peer connection (stereo Opus, 128 kbps), so it is never mixed into the microphone. Each listener has their own **Music volume** slider; the DJ also has **Level for everyone**. Listeners see the title, queue position and progress. Use headphones as DJ so the music does not leak into the microphone. The library and queue stay on the device; nothing is uploaded to the server, which only relays who the DJ is and the playback status. Debug shows `music diagnostics` lines; the voice loss/jitter/buffer numbers exclude the music track.

@@ -125,6 +125,9 @@ const settingsStatus = document.querySelector('#audio-settings-status');
 const playbackBufferPicker = document.querySelector('#playback-buffer-picker');
 const playbackBufferButtons = Array.from(document.querySelectorAll('[data-playback-buffer]'));
 const settingsOpenButtons = Array.from(document.querySelectorAll('[data-open-audio-settings]'));
+const statusPill = document.querySelector('#status-pill');
+const statusPillText = document.querySelector('#status-pill-text');
+const settingsRoomGroup = document.querySelector('#settings-room-group');
 const settingsCloseTargets = Array.from(document.querySelectorAll('[data-close-audio-settings]'));
 
 function createClientId() {
@@ -251,7 +254,7 @@ function saveDisplayName() {
 }
 
 function guestName() {
-  return `Guest ${Math.floor(100 + Math.random() * 900)}`;
+  return `${t('Guest')} ${Math.floor(100 + Math.random() * 900)}`;
 }
 
 function setLocalDisplayName() {
@@ -268,9 +271,21 @@ function showRoomToast(message) {
   roomToastTimer = setTimeout(() => { roomToast.textContent = ''; }, 3500);
 }
 
+// The server names rooms "Room CODE" by default; show that default in the chosen language.
+function displayRoomName() {
+  const name = roomSettings?.name;
+  return !name || name === `Room ${roomCode}` ? t('Room {code}', { code: roomCode }) : name;
+}
+
+// Connection states arrive as raw browser values ("connected"); map them to translatable labels.
+function connectionStateKey(state) {
+  const known = { you: 'You', connected: 'Connected', connecting: 'Connecting', new: 'Connecting', failed: 'Failed', disconnected: 'Disconnected', closed: 'Disconnected', 'waiting for connection': 'Waiting for connection' };
+  return known[String(state).toLowerCase()] || state;
+}
+
 function updateRoomHeading() {
   activeRoom.textContent = roomCode;
-  activeRoomName.textContent = roomSettings?.name || `Room ${roomCode}`;
+  activeRoomName.textContent = displayRoomName();
 }
 
 function renderRoomSettingsPanel(populateHostForm = false) {
@@ -289,11 +304,11 @@ function renderRoomSettingsPanel(populateHostForm = false) {
   } else if (!isHost) {
     roomSettingsReadOnly.replaceChildren();
     const rows = [
-      ['Room', roomSettings.name || `Room ${roomCode}`],
-      ['Participant limit', `${roomSettings.maxParticipants}`],
-      ['Access', roomSettings.locked ? 'Locked to new participants' : 'Open to new participants'],
-      ['Password', roomSettings.hasPassword ? 'Password protected' : 'No password'],
-      ['Host', roomSettings.hostName || 'Host']
+      [t('Room'), displayRoomName()],
+      [t('Participant limit'), `${roomSettings.maxParticipants}`],
+      [t('Access'), t(roomSettings.locked ? 'Locked to new participants' : 'Open to new participants')],
+      [t('Password'), t(roomSettings.hasPassword ? 'Password protected' : 'No password')],
+      [t('Host'), roomSettings.hostName || t('Host')]
     ];
     for (const [label, value] of rows) {
       const row = document.createElement('p');
@@ -309,18 +324,18 @@ function renderRoomSettingsPanel(populateHostForm = false) {
     const row = document.createElement('div');
     row.className = 'room-member-row';
     const label = document.createElement('span');
-    const host = peerId === roomSettings.hostId ? ' · Host' : '';
-    label.textContent = `${participant.name}${participant.isLocal ? ' (You)' : ''}${host}`;
+    const host = peerId === roomSettings.hostId ? ` · ${t('Host')}` : '';
+    label.textContent = `${participant.name}${participant.isLocal ? ` (${t('You')})` : ''}${host}`;
     row.append(label);
     if (isHost && peerId !== localPeerId) {
       const kick = document.createElement('button');
       kick.type = 'button';
       kick.className = 'kick-button';
-      kick.textContent = 'Remove';
-      kick.setAttribute('aria-label', `Remove ${participant.name}`);
+      kick.textContent = t('Remove');
+      kick.setAttribute('aria-label', t('Remove {name}', { name: participant.name }));
       kick.addEventListener('click', () => {
         send({ type: 'kick', target: peerId });
-        roomSettingsStatus.textContent = `Removing ${participant.name}…`;
+        roomSettingsStatus.textContent = t('Removing {name}…', { name: participant.name });
       });
       row.append(kick);
     }
@@ -343,7 +358,7 @@ async function copyRoomText(value, button, success) {
     }
     showRoomToast(success);
   } catch {
-    showRoomToast('Could not copy. Please copy it manually.');
+    showRoomToast(t('Could not copy. Please copy it manually.'));
   }
 }
 
@@ -383,7 +398,7 @@ function renderParticipants() {
   participantsList.replaceChildren();
   participantCards.clear();
   const entries = Array.from(participants.entries());
-  participantCount.textContent = `${entries.length} ${entries.length === 1 ? 'participant' : 'participants'}`;
+  participantCount.textContent = tn('participants', entries.length);
 
   for (const [id, participant] of entries) {
     const card = document.createElement('article');
@@ -403,7 +418,7 @@ function renderParticipants() {
     if (roomSettings && id === roomSettings.hostId) {
       const hostBadge = document.createElement('span');
       hostBadge.className = 'participant-host';
-      hostBadge.textContent = 'Host';
+      hostBadge.textContent = t('Host');
       details.append(hostBadge);
     }
     if (musicIsDj(id)) {
@@ -415,22 +430,22 @@ function renderParticipants() {
     if (participant.isLocal) {
       const you = document.createElement('span');
       you.className = 'participant-you';
-      you.textContent = 'You';
+      you.textContent = t('You');
       details.append(you);
     }
     if (participant.isLocal && participant.muted) {
       const muted = document.createElement('span');
       muted.className = 'muted-icon';
       muted.setAttribute('role', 'img');
-      muted.setAttribute('aria-label', 'Microphone muted');
-      muted.title = 'Microphone muted';
+      muted.setAttribute('aria-label', t('Microphone muted'));
+      muted.title = t('Microphone muted');
       muted.textContent = '🔇';
       details.append(muted);
     }
     const state = document.createElement('small');
     state.className = 'participant-state';
-    const connectionState = participant.isLocal ? 'You' : (participant.connectionState || 'Waiting for connection');
-    state.textContent = connectionState;
+    const connectionState = connectionStateKey(participant.isLocal ? 'You' : (participant.connectionState || 'Waiting for connection'));
+    state.textContent = t(connectionState);
     state.dataset.state = connectionState.toLowerCase().replace(/\s+/g, '-');
     content.append(details, state);
 
@@ -439,14 +454,14 @@ function renderParticipants() {
       const volumeControl = document.createElement('label');
       volumeControl.className = 'participant-volume';
       const volumeName = document.createElement('span');
-      volumeName.textContent = 'Volume';
+      volumeName.textContent = t('Volume');
       volume = document.createElement('input');
       volume.type = 'range';
       volume.min = '0';
       volume.max = '1';
       volume.step = '0.05';
       volume.value = String(remoteVolumes.get(id) ?? 1);
-      volume.setAttribute('aria-label', `Volume for ${participant.name}`);
+      volume.setAttribute('aria-label', t('Volume for {name}', { name: participant.name }));
       volume.addEventListener('input', () => {
         const value = Number(volume.value);
         remoteVolumes.set(id, value);
@@ -471,8 +486,8 @@ function updatePeerParticipantState(peerId, state) {
   participant.connectionState = state;
   const stateElement = participantCards.get(peerId)?.state;
   if (stateElement) {
-    stateElement.textContent = state;
-    stateElement.dataset.state = String(state).toLowerCase();
+    stateElement.textContent = t(connectionStateKey(state));
+    stateElement.dataset.state = String(state).toLowerCase().replace(/\s+/g, '-');
   }
 }
 
@@ -489,7 +504,7 @@ function updateMediaSessionMetadata() {
     if (typeof MediaMetadata !== 'function') return;
     const session = navigator.mediaSession;
     session.metadata = new MediaMetadata({
-      title: 'Socialka call',
+      title: t('Socialka call'),
       artist: `${roomCode} · ${participants.size || 1} participants`,
       artwork: [
         { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -614,7 +629,7 @@ function setMicrophoneMuted(muted) {
   if (!localStream) return;
   localStream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
   muteButton.setAttribute('aria-pressed', String(muted));
-  muteButton.textContent = muted ? 'Unmute' : 'Mute';
+  muteButton.textContent = t(muted ? 'Unmute' : 'Mute');
   updateLocalParticipant();
   const localEntry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
   if (localEntry && !muted) updateParticipantCountAndSpeaking(localEntry[0], false);
@@ -687,7 +702,7 @@ function clearParticipants() {
   participants.clear();
   participantCards.clear();
   participantsList.replaceChildren();
-  participantCount.textContent = '0 participants';
+  participantCount.textContent = tn('participants', 0);
 }
 
 function saveDeviceIds() {
@@ -699,11 +714,11 @@ function saveDeviceIds() {
 
 function deviceLabel(device, index, kind) {
   if (device.label) return device.label;
-  return `${kind} ${index + 1}`;
+  return `${t(kind)} ${index + 1}`;
 }
 
 function fillDeviceSelect(select, devices, kind, selectedId) {
-  select.replaceChildren(new Option('System default', ''));
+  select.replaceChildren(new Option(t('System default'), ''));
   devices.filter((device) => device.deviceId && device.deviceId !== 'default').forEach((device, index) => {
     select.add(new Option(deviceLabel(device, index, kind), device.deviceId));
   });
@@ -754,9 +769,9 @@ async function refreshAudioDevices() {
   if (!mediaDevices?.enumerateDevices) {
     microphoneSelect.disabled = true;
     speakerSelect.disabled = true;
-    deviceHint.textContent = 'Audio device selection is not available in this browser.';
+    deviceHint.textContent = t('Audio device selection is not available in this browser.');
     speakerHint.hidden = false;
-    speakerHint.textContent = 'Speaker selection is not supported in this browser. Use the system sound settings.';
+    speakerHint.textContent = t('Speaker selection is not supported in this browser. Use the system sound settings.');
     return;
   }
 
@@ -779,17 +794,17 @@ async function refreshAudioDevices() {
 
     fillDeviceSelect(microphoneSelect, inputs, 'Microphone', selectedMicrophoneId);
     microphoneSelect.disabled = inputs.length === 0;
-    if (!inputs.length) deviceHint.textContent = 'No microphone devices are available.';
+    if (!inputs.length) deviceHint.textContent = t('No microphone devices are available.');
     else if (!microphonePermissionGranted && inputs.every((device) => !device.label)) {
-      deviceHint.textContent = 'Microphone names appear after microphone permission is granted.';
+      deviceHint.textContent = t('Microphone names appear after microphone permission is granted.');
     } else deviceHint.textContent = '';
 
     fillDeviceSelect(speakerSelect, outputs, 'Speaker', selectedSpeakerId);
     speakerSelect.disabled = !speakerSelectionSupported() || outputs.length === 0;
     speakerHint.hidden = speakerSelectionSupported();
     speakerHint.textContent = speakerSelectionSupported()
-      ? (outputs.length ? '' : 'No speaker devices are available; using the system default.')
-      : 'Speaker selection is not supported in this browser. Use the system sound settings.';
+      ? (outputs.length ? '' : t('No speaker devices are available; using the system default.'))
+      : t('Speaker selection is not supported in this browser. Use the system sound settings.');
     if (speakerSelectionSupported() && !selectedSpeakerId && outputs.length === 0) speakerHint.hidden = false;
 
     if (speakerSelectionSupported() && (!selectedSpeakerId || outputIds.has(selectedSpeakerId))) {
@@ -797,12 +812,12 @@ async function refreshAudioDevices() {
         await applySpeakerOutput(selectedSpeakerId);
       } catch {
         if (selectedSpeakerId) {
-          showDeviceMessage('Could not restore the saved speaker. Using the system output.');
+          showDeviceMessage(t('Could not restore the saved speaker. Using the system output.'));
         }
       }
     }
   } catch {
-    deviceHint.textContent = 'Could not list audio devices. Check browser permissions and try again.';
+    deviceHint.textContent = t('Could not list audio devices. Check browser permissions and try again.');
   }
 }
 
@@ -879,7 +894,7 @@ async function recoverLocalMicrophone(reason) {
       return true;
     } catch (error) {
       logPc(`local microphone recovery failed reason=${reason} error=${error?.message || 'unavailable'}`);
-      showDeviceMessage('Microphone recovery failed. Check microphone permission and device settings.');
+      showDeviceMessage(t('Microphone recovery failed. Check microphone permission and device settings.'));
       return false;
     }
   })();
@@ -943,6 +958,9 @@ function showDeviceMessage(message) {
 
 function openAudioSettings(button) {
   settingsReturnFocus = button;
+  const inCall = !callScreen.hidden;
+  settingsRoomGroup.hidden = !inCall;
+  for (const element of audioSettings.querySelectorAll('[data-call-only]')) element.hidden = !inCall;
   audioSettings.hidden = false;
   settingsClose.focus();
   void refreshAudioDevices();
@@ -965,7 +983,7 @@ async function changeMicrophone(deviceId, { showError = true } = {}) {
     return true;
   } catch (error) {
     microphoneSelect.value = selectedMicrophoneId;
-    if (showError) showDeviceMessage('Could not switch microphone. The current microphone is still in use.');
+    if (showError) showDeviceMessage(t('Could not switch microphone. The current microphone is still in use.'));
     return false;
   }
 }
@@ -1067,7 +1085,7 @@ async function selectAudioMode(mode) {
     await Promise.all(Array.from(peerConnections.values(), (connection) => applyAudioBitrate(connection, mode)));
     logLocalTrackSettings('mode change');
   } catch (error) {
-    modeError.textContent = 'Could not switch audio mode. Keeping the current microphone.';
+    modeError.textContent = t('Could not switch audio mode. Keeping the current microphone.');
     clearTimeout(modeErrorTimer);
     modeErrorTimer = setTimeout(() => { modeError.textContent = ''; }, 5000);
     console.warn('Audio mode switch failed:', error);
@@ -1189,21 +1207,41 @@ async function copyDebugLog() {
       temporary.remove();
       if (!copied) throw new Error('Clipboard copy failed.');
     }
-    debugCopyStatus.textContent = 'Log copied.';
+    debugCopyStatus.textContent = t('Log copied.');
   } catch {
-    debugCopyStatus.textContent = 'Could not copy the log.';
+    debugCopyStatus.textContent = t('Could not copy the log.');
   }
 }
 
+let lastServerStatus = 'Connecting';
+let lastAudioStatus = { text: 'Connecting', state: 'connecting' };
+
+// One friendly status for the call screen; the two detailed ones live in Settings > Advanced.
+function updateStatusPill() {
+  if (!statusPill) return;
+  let text = lastAudioStatus.text;
+  let tone = 'warn';
+  if (lastServerStatus === 'Reconnecting') text = 'Reconnecting';
+  else if (lastServerStatus === 'Connected' && lastAudioStatus.state === 'connecting' && peerConnections.size === 0) { text = 'Waiting for friends'; tone = 'ok'; }
+  else if (lastAudioStatus.state === 'connected') tone = 'ok';
+  else if (lastAudioStatus.state === 'failed' || lastAudioStatus.state === 'disconnected') tone = 'bad';
+  statusPillText.textContent = t(text);
+  statusPill.className = `status-pill ${tone}`;
+}
+
 function setServerStatus(text) {
-  serverStatus.textContent = text;
+  lastServerStatus = text;
+  serverStatus.textContent = t(text);
   serverStatus.className = `status-value ${text.toLowerCase().replace(/\s+/g, '-')}`;
+  updateStatusPill();
 }
 
 function setAudioStatus(text, state = text.toLowerCase()) {
-  callStatus.textContent = text;
+  lastAudioStatus = { text, state };
+  callStatus.textContent = t(text);
   callStatus.className = `status-value ${state}`;
   statusDot.className = `status-dot${state ? ` ${state}` : ''}`;
+  updateStatusPill();
 }
 
 function updateAudioStatus() {
@@ -1348,8 +1386,8 @@ function setupPhoneCallHint() {
   const touchDevice = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
   if (!touchDevice) return;
   phoneCallHint.textContent = ('wakeLock' in navigator && navigator.wakeLock?.request)
-    ? 'Keep the screen on for the best audio. Your phone may stop the microphone when the screen is off.'
-    : 'Your browser cannot keep the screen on. Keep Socialka open.';
+    ? t('Keep the screen on for the best audio. Your phone may stop the microphone when the screen is off.')
+    : t('Your browser cannot keep the screen on. Keep Socialka open.');
   phoneCallHint.hidden = false;
 }
 
@@ -1616,13 +1654,43 @@ async function makeOffer(peerId) {
   }
 }
 
+const SERVER_ERROR_KEYS = {
+  'room-full': 'This room is full (maximum {max} people).',
+  'dj-taken': '{name} is already the DJ.',
+  'limit-too-small': 'The limit cannot be lower than the current {count} participants.'
+};
+
+// The server sends English text plus a code/params; show it in the chosen language.
+function errorText(message) {
+  const key = SERVER_ERROR_KEYS[message.code];
+  if (key) return t(key, message.params);
+  return t(message.message || 'Something went wrong. Please try again.');
+}
+
+function summaryText(message) {
+  const items = Array.isArray(message.summaryItems) ? message.summaryItems : [];
+  const keys = {
+    name: 'The host changed the room name.',
+    limit: 'The host changed the participant limit to {value}.',
+    locked: 'The host locked the room.',
+    unlocked: 'The host unlocked the room.',
+    'mode-voice': 'The host set the default sound quality to Voice.',
+    'mode-high': 'The host set the default sound quality to High quality.',
+    'password-set': 'The host changed the room password.',
+    'password-removed': 'The host removed the room password.',
+    saved: 'Room settings saved.'
+  };
+  const lines = items.filter((item) => keys[item.code]).map((item) => t(keys[item.code], { value: item.value }));
+  return lines.length ? lines.join(' ') : message.summary;
+}
+
 async function handleSignal(message) {
   if (message.type === 'created') {
     roomCode = message.roomCode;
     roomInput.value = roomCode;
     updateRoomHeading();
     pendingRoomAction = { type: 'join', roomCode, password: currentRoomPassword };
-    showRoomToast(`Room created: ${roomCode}`);
+    showRoomToast(t('Room created: {code}', { code: roomCode }));
     message = { ...message, type: 'joined' };
   }
   if (message.type === 'joined') {
@@ -1642,7 +1710,7 @@ async function handleSignal(message) {
     if (previousLocal && previousLocal[0] !== localPeerId) participants.delete(previousLocal[0]);
     participants.set(localPeerId, {
       ...(previousLocal?.[1] || {}),
-      name: message.name || localDisplayName || 'Guest',
+      name: message.name || localDisplayName || t('Guest'),
       isLocal: true,
       muted: Boolean(localStream?.getAudioTracks().some((track) => !track.enabled)),
       speaking: previousLocal?.[1]?.speaking || false
@@ -1653,7 +1721,7 @@ async function handleSignal(message) {
       const previous = participants.get(peerId);
       participants.set(peerId, {
         ...(preserveParticipants && previous ? previous : {}),
-        name: typeof peer === 'string' ? 'Guest' : (peer.name || 'Guest'),
+        name: typeof peer === 'string' ? t('Guest') : (peer.name || t('Guest')),
         isLocal: false,
         muted: false,
         connectionState: preserveParticipants && previous?.connectionState
@@ -1682,7 +1750,7 @@ async function handleSignal(message) {
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
     clearTimeout(peerLeftTimers.get(peerId));
     peerLeftTimers.delete(peerId);
-    participants.set(peerId, { name: message.name || 'Guest', isLocal: false, muted: false, speaking: false, connectionState: 'Connecting' });
+    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, muted: false, speaking: false, connectionState: 'Connecting' });
     renderParticipants();
     const existingConnection = peerConnections.get(peerId);
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
@@ -1695,7 +1763,7 @@ async function handleSignal(message) {
     renderRoomSettingsPanel(roomSettings?.hostId === localPeerId);
     if (message.summary) {
       logWs(`room settings: ${message.summary}`);
-      showRoomToast(message.summary);
+      showRoomToast(summaryText(message));
     }
     updateMediaSessionMetadata();
   } else if (message.type === 'music-dj') {
@@ -1703,7 +1771,7 @@ async function handleSignal(message) {
   } else if (message.type === 'music-state') {
     musicApplyState(message.state);
   } else if (message.type === 'kicked') {
-    const reason = message.message || 'You were removed from this room by the host.';
+    const reason = t('The host removed you from this room.');
     await finishCall(false);
     joinStatus.textContent = reason;
   } else if (message.type === 'offer') {
@@ -1754,9 +1822,10 @@ async function handleSignal(message) {
       logWs(`peer ${String(peerId).slice(0, 12)} temporarily left signaling; waiting to resume`);
     }
   } else if (message.type === 'error') {
-    if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = message.message;
-    else joinStatus.textContent = message.message;
-    showRoomToast(message.message);
+    const errorMessage = errorText(message);
+    if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = errorMessage;
+    else joinStatus.textContent = errorMessage;
+    showRoomToast(errorMessage);
     if (!localPeerId) await finishCall(false);
   }
 }
@@ -1942,7 +2011,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   statsLine.textContent = '';
   dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
   muteButton.setAttribute('aria-pressed', 'false');
-  muteButton.textContent = 'Mute';
+  muteButton.textContent = t('Mute');
   rejoinButton.hidden = true;
   rejoinButton.disabled = false;
   debugPanel.hidden = true;
@@ -1969,7 +2038,7 @@ async function changeSpeaker(deviceId) {
     speakerSelect.value = deviceId;
   } catch {
     speakerSelect.value = previousId;
-    showDeviceMessage('Could not change speaker. The current output is still in use.');
+    showDeviceMessage(t('Could not change speaker. The current output is still in use.'));
   }
 }
 
@@ -2021,8 +2090,8 @@ async function startCall(targetRoom, targetName, { rejoin = false, roomAction = 
     return true;
   } catch (error) {
     const message = error.name === 'NotAllowedError'
-      ? 'Microphone access was denied. Allow microphone access and try again.'
-      : 'Could not access the microphone. Check your device and try again.';
+      ? t('Microphone access was denied. Allow microphone access and try again.')
+      : t('Could not access the microphone. Check your device and try again.');
     if (rejoin) {
       setAudioStatus('Audio lost', 'failed');
       rejoinButton.hidden = false;
@@ -2073,14 +2142,14 @@ joinForm.addEventListener('submit', async (event) => {
   if (!roomInfo) {
     joinButton.disabled = false;
     stopKeepAliveAudio();
-    joinStatus.textContent = 'Room not found. Check the code and try again.';
+    joinStatus.textContent = t('Room not found. Check the code and try again.');
     return;
   }
   if (roomInfo.settings?.hasPassword && !joinPasswordInput.value.trim()) {
     joinButton.disabled = false;
     stopKeepAliveAudio();
     joinPasswordField.hidden = false;
-    joinStatus.textContent = 'This room requires a password.';
+    joinStatus.textContent = t('This room requires a password.');
     joinPasswordInput.focus();
     return;
   }
@@ -2140,9 +2209,24 @@ debugToggle.addEventListener('click', () => {
   if (!debugPanel.hidden) debugLog.scrollTop = debugLog.scrollHeight;
 });
 copyDebugButton.addEventListener('click', () => { void copyDebugLog(); });
-copyRoomCodeButton.addEventListener('click', () => { void copyRoomText(roomCode, copyRoomCodeButton, 'Room code copied.'); });
-copyInviteLinkButton.addEventListener('click', () => { void copyRoomText(inviteUrl(), copyInviteLinkButton, 'Invite link copied.'); });
+copyRoomCodeButton.addEventListener('click', () => { void copyRoomText(roomCode, copyRoomCodeButton, t('Room code copied.')); });
+// Phones can hand the link straight to a messenger through the share sheet; elsewhere it is copied.
+function updateInviteButtons() {
+  copyInviteLinkButton.textContent = t(typeof navigator.share === 'function' ? 'Share invite link' : 'Copy invite link');
+}
+copyInviteLinkButton.addEventListener('click', async () => {
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: 'Socialka', text: t('Join my Socialka room'), url: inviteUrl() });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+  void copyRoomText(inviteUrl(), copyInviteLinkButton, t('Invite link copied.'));
+});
 roomSettingsButton.addEventListener('click', () => {
+  audioSettings.hidden = true;
   renderRoomSettingsPanel(true);
   roomSettingsPanel.hidden = false;
   roomSettingsClose.focus();
@@ -2152,7 +2236,7 @@ document.querySelectorAll('[data-close-room-settings]').forEach((target) => targ
 saveRoomSettingsButton.addEventListener('click', () => {
   const limit = Number(roomSettingsLimit.value);
   if (!Number.isInteger(limit) || limit < participants.size) {
-    roomSettingsStatus.textContent = `The participant limit cannot be lower than the current ${participants.size} participants.`;
+    roomSettingsStatus.textContent = t('The limit cannot be lower than the current {count} participants.', { count: participants.size });
     return;
   }
   const password = roomSettingsPassword.value.trim();
@@ -2167,7 +2251,7 @@ saveRoomSettingsButton.addEventListener('click', () => {
     ...(passwordAction === 'set' ? { password } : {})
   });
   roomSettingsPassword.value = '';
-  roomSettingsStatus.textContent = 'Saving room settings…';
+  roomSettingsStatus.textContent = t('Saving room settings…');
 });
 
 settingsOpenButtons.forEach((button) => {
@@ -2188,6 +2272,21 @@ speakerSelect.addEventListener('change', () => {
 if (navigator.mediaDevices?.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', () => { void refreshAudioDevices(); });
 }
+// Re-render everything that was built from translated text when the language changes.
+function refreshLanguage() {
+  if (roomCode) updateRoomHeading();
+  renderParticipants();
+  if (roomSettings) renderRoomSettingsPanel(false);
+  setServerStatus(lastServerStatus);
+  setAudioStatus(lastAudioStatus.text, lastAudioStatus.state);
+  muteButton.textContent = t(muteButton.getAttribute('aria-pressed') === 'true' ? 'Unmute' : 'Mute');
+  updateInviteButtons();
+  setupPhoneCallHint();
+  void refreshAudioDevices();
+  if (typeof renderMusic === 'function') { renderMusic(); renderDjQueue(); renderDjLibrary(); }
+}
+onLanguageChange(refreshLanguage);
+updateInviteButtons();
 void refreshAudioDevices();
 const inviteRoomCode = new URLSearchParams(location.search).get('room');
 if (inviteRoomCode) {
