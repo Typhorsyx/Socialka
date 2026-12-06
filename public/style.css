@@ -231,7 +231,10 @@ input[type="range"]:focus { box-shadow: none; }
 .music-dj-line { margin: 0 0 12px; color: var(--text-soft); font-size: 13px; line-height: 1.5; }
 .music-role-actions { display: grid; gap: 8px; margin-bottom: 12px; }
 .music-role-actions .small-action { width: 100%; min-height: 46px; }
-#music-claim-button { background: var(--accent-grad); border: 0; color: #17143a; font-weight: 750; }
+.music-tap { width: 100%; min-height: 46px; margin-bottom: 12px; border: 0; background: var(--accent-grad); color: #17143a; font-weight: 750; }
+.music-slider select { min-height: 40px; font-size: 14px; }
+.music-row.is-unavailable { opacity: .55; }
+.music-queue .music-row-actions, #music-queue .music-row-actions { flex-wrap: wrap; justify-content: flex-end; }
 .music-now { display: grid; gap: 7px; margin-bottom: 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 16px; background: rgba(8, 6, 26, .35); }
 .music-title { overflow-wrap: anywhere; color: var(--text); font-size: 16px; }
 .music-meta, .music-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

@@ -88,37 +88,36 @@
       <div class="section-head"><h2 class="participants-heading" data-i18n>Participants</h2><span id="participant-count" class="participant-count">1 participant</span></div>
       <div id="participants-list" class="participants-list" aria-label="Participants" data-i18n-attr="aria-label"></div>
       <details id="music-panel" class="music-panel">
-        <summary><span class="music-summary-title" data-i18n>Music</span><span id="music-summary-status" class="music-summary-status">No DJ</span></summary>
+        <summary><span class="music-summary-title" data-i18n>Music</span><span id="music-summary-status" class="music-summary-status">Queue is empty</span></summary>
         <div class="music-body">
-          <p id="music-dj-line" class="music-dj-line"></p>
-          <div class="music-role-actions">
-            <button id="music-claim-button" class="small-action" type="button" data-i18n>Become DJ</button>
-            <button id="music-release-button" class="small-action" type="button" hidden data-i18n>Stop being DJ</button>
-          </div>
+          <p id="music-info-line" class="music-dj-line"></p>
+          <label id="music-control-row" class="music-slider" hidden><span data-i18n>Who controls the music</span><select id="music-control-mode" aria-label="Who controls the music" data-i18n-attr="aria-label"><option value="host" data-i18n>Only the host</option><option value="all" data-i18n>Everyone</option></select></label>
           <div id="music-now" class="music-now" hidden>
             <strong id="music-title" class="music-title"></strong>
             <span id="music-meta" class="music-meta"></span>
             <div class="music-progress" aria-hidden="true"><span id="music-progress-fill"></span></div>
             <span id="music-time" class="music-time">0:00 / --:--</span>
           </div>
+          <button id="music-tap-start" class="small-action music-tap" type="button" hidden data-i18n>Tap to start the music</button>
           <label class="music-slider"><span data-i18n>Music volume</span><input id="music-volume" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)" data-i18n-attr="aria-label"></label>
-          <div id="music-dj-controls" class="music-dj-controls" hidden>
+          <div id="music-controls" class="music-dj-controls" hidden>
             <div class="music-transport">
               <button id="music-prev" class="small-action" type="button" data-i18n>Prev</button>
               <button id="music-play" class="small-action music-play" type="button" data-i18n>Play</button>
               <button id="music-next" class="small-action" type="button" data-i18n>Next</button>
             </div>
             <input id="music-seek" class="music-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" data-i18n-attr="aria-label" disabled>
-            <label class="music-slider"><span data-i18n>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone" data-i18n-attr="aria-label"></label>
-            <p class="music-hint" data-i18n>Use headphones so the music does not leak into your microphone.</p>
-            <div class="music-section-heading"><h3 data-i18n>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" data-i18n hidden>Clear</button></div>
-            <ol id="music-queue" class="music-list"></ol>
-            <div class="music-section-heading"><h3 data-i18n>Library</h3><button id="music-add-button" class="small-action" type="button" data-i18n>Add music files</button></div>
-            <input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
-            <p id="music-library-info" class="music-hint"></p>
-            <div id="music-library" class="music-list"></div>
-            <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
           </div>
+          <div class="music-section-heading"><h3 data-i18n>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" data-i18n hidden>Clear</button></div>
+          <ol id="music-queue" class="music-list"></ol>
+          <p class="music-hint" data-i18n>Each track plays from the device of the person who added it, so they need to stay in the room.</p>
+          <div class="music-section-heading"><h3 data-i18n>My files</h3><button id="music-add-button" class="small-action" type="button" data-i18n>Add music files</button></div>
+          <input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
+          <label class="music-slider"><span data-i18n>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone" data-i18n-attr="aria-label"></label>
+          <p class="music-hint" data-i18n>Use headphones so the music does not leak into your microphone.</p>
+          <p id="music-library-info" class="music-hint"></p>
+          <div id="music-library" class="music-list"></div>
+          <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
         </div>
       </details>
       <p id="mode-error" class="mode-error" role="status" aria-live="polite"></p>

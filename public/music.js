@@ -1,10 +1,13 @@
-// Stage 8a: background music player.
+// Stage 8b: shared room music queue.
 //
-// One participant is the DJ. The DJ plays local files (stored in IndexedDB) through Web Audio
-// into a MediaStreamDestination. That stream is sent on a dedicated second audio transceiver of
-// every peer connection (see createPeerConnection in app.js), so music never mixes into the
-// microphone track. Every listener plays that track through their own gain node, which is what
-// the per-listener "Music volume" slider controls.
+// The room has ONE queue, kept by the server in memory while the room is alive. Everybody adds tracks
+// from the audio files stored on their own device (IndexedDB). A track plays from the device of the
+// person who added it: the server tells that device which local file to load, and the device plays it
+// through Web Audio into a MediaStreamDestination. That stream is sent on a dedicated second audio
+// transceiver of every peer connection (see createPeerConnection in app.js), so music never mixes into
+// the microphone track. Every listener plays the incoming music track(s) through their own gain node,
+// which is what the per-listener "Music volume" slider controls.
+// Who may control playback (play/pause/next/seek/reorder/clear) is a room setting: only the host, or everybody.
 //
 // This is a classic script loaded after app.js and shares its globals (socket, participants,
 // peerConnections, peerParts, audioContext, logPc, ...).
@@ -13,7 +16,6 @@
 const MUSIC_DB_NAME = 'socialka-music';
 const MUSIC_STATE_INTERVAL_MS = 4000;
 const MUSIC_FILE_EXTENSIONS = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|weba|webm|mp4)$/i;
-const MUSIC_QUEUE_KEY = 'socialka-music-queue';
 const MUSIC_VOLUME_KEY = 'socialka-music-volume';
 const MUSIC_SEND_LEVEL_KEY = 'socialka-music-send-level';
 
@@ -21,16 +23,17 @@ function musicById(id) { return document.getElementById(id); }
 
 const musicPanel = musicById('music-panel');
 const musicSummaryStatus = musicById('music-summary-status');
-const musicDjLine = musicById('music-dj-line');
-const musicClaimButton = musicById('music-claim-button');
-const musicReleaseButton = musicById('music-release-button');
+const musicInfoLine = musicById('music-info-line');
+const musicControlRow = musicById('music-control-row');
+const musicControlMode = musicById('music-control-mode');
+const musicTapStart = musicById('music-tap-start');
 const musicNow = musicById('music-now');
 const musicTitle = musicById('music-title');
 const musicMeta = musicById('music-meta');
 const musicProgressFill = musicById('music-progress-fill');
 const musicTime = musicById('music-time');
 const musicVolumeInput = musicById('music-volume');
-const musicDjControls = musicById('music-dj-controls');
+const musicControls = musicById('music-controls');
 const musicPrevButton = musicById('music-prev');
 const musicPlayButton = musicById('music-play');
 const musicNextButton = musicById('music-next');
@@ -55,8 +58,8 @@ let musicVolume = readMusicNumber(MUSIC_VOLUME_KEY, 0.7);
 let musicSendLevel = readMusicNumber(MUSIC_SEND_LEVEL_KEY, 0.8);
 let musicStatusTimer = null;
 
-// What the room knows about the music: who is DJ and the DJ's last reported playback state.
-const music = { djId: null, djName: '', state: null, stateReceivedAt: 0 };
+// What the room knows about the music (a copy of the server's snapshot).
+const music = { controlMode: 'host', queue: [], currentId: null, playerId: null, playing: false, position: 0, duration: 0, receivedAt: 0 };
 // Output <audio> elements fed by Web Audio; app.js applies the chosen speaker to them too.
 const musicOutputElements = new Set();
 
@@ -96,9 +99,12 @@ function musicSendQuiet(message) {
   try { socket.send(JSON.stringify(message)); } catch { /* The reconnect logic handles broken sockets. */ }
 }
 
-function musicIsDj(id) { return Boolean(id) && music.djId === id; }
-function isLocalDj() { return Boolean(localPeerId) && music.djId === localPeerId; }
+// The participant whose device is playing the current track (shown as a badge in the participant list).
+function musicIsPlayer(id) { return Boolean(id) && music.playerId === id && music.playing; }
+function isLocalPlayer() { return Boolean(localPeerId) && music.playerId === localPeerId; }
 function musicIsHost() { return Boolean(localPeerId) && roomSettings?.hostId === localPeerId; }
+function musicCanControl() { return music.controlMode === 'all' || musicIsHost(); }
+function musicCurrentItem() { return music.queue.find((item) => item.id === music.currentId) || null; }
 
 // ---------- library (IndexedDB) ----------
 
@@ -285,13 +291,13 @@ function musicClearAllRemote() {
 
 function musicApplyVolume() {
   const value = musicGainFromSlider(musicVolume);
-  for (const [gain, ctx] of [[musicListen.gain, musicListen.ctx], [djState.graph?.monitorGain, djState.graph?.ctx]]) {
+  for (const [gain, ctx] of [[musicListen.gain, musicListen.ctx], [playerState.graph?.monitorGain, playerState.graph?.ctx]]) {
     if (gain && ctx) gain.gain.setTargetAtTime(value, ctx.currentTime, 0.02);
   }
 }
 
 function musicApplySendLevel() {
-  const graph = djState.graph;
+  const graph = playerState.graph;
   if (graph) graph.sendGain.gain.setTargetAtTime(musicGainFromSlider(musicSendLevel), graph.ctx.currentTime, 0.02);
 }
 
@@ -341,38 +347,30 @@ async function musicDiagnostics(peerId, connection) {
   } catch { /* Stats are best effort. */ }
 }
 
-// ---------- DJ side ----------
+// ---------- player side: this device plays the tracks it owns ----------
 
-const djState = {
-  active: false,
+// Tiny silent clip used to "unlock" the audio element with a tap (iOS needs a user gesture once per element).
+const MUSIC_SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+const playerState = {
+  active: false,      // this device holds the current track and its audio is attached to the peer connections
   graph: null,
-  queue: [],
-  index: -1,
-  currentId: '',
-  library: new Map(),
+  itemId: '',         // queue item id currently loaded in the element
+  library: new Map(), // this device's files (trackId -> meta)
   loadToken: 0,
   broadcastTimer: null,
-  intervalTimer: null,
-  seeking: false
+  seeking: false,
+  needsTap: false,    // the browser blocked playback without a tap
+  primed: false,
+  priming: false
 };
 
-function djSaveQueue() {
-  try { localStorage.setItem(MUSIC_QUEUE_KEY, JSON.stringify(djState.queue)); } catch { /* Storage is optional. */ }
-}
-
-function djLoadSavedQueue() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(MUSIC_QUEUE_KEY) || '[]');
-    return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
-  } catch { return []; }
-}
-
-function djEnsureGraph() {
+function playerEnsureGraph() {
   const ctx = audioContext;
   if (!ctx || ctx.state === 'closed') throw new Error(t('The audio engine is not ready yet. Try again in a moment.'));
-  const existing = djState.graph;
+  const existing = playerState.graph;
   if (existing && existing.ctx === ctx) return existing;
-  if (existing) djDestroyGraph();
+  if (existing) playerDestroyGraph();
   const el = new Audio();
   el.preload = 'auto';
   const source = ctx.createMediaElementSource(el);
@@ -390,16 +388,16 @@ function djEnsureGraph() {
   const track = sendDest.stream.getAudioTracks()[0];
   try { track.contentHint = 'music'; } catch { /* contentHint is optional. */ }
   const graph = { ctx, el, source, sendGain, sendDest, monitorGain, monitorDest, monitorEl, track, objectUrl: '' };
-  djState.graph = graph;
-  djBindElement(el);
-  if (djState.active) djAttachAll();
+  playerState.graph = graph;
+  playerBindElement(el);
+  if (playerState.active) playerAttachAll();
   return graph;
 }
 
-function djDestroyGraph() {
-  const graph = djState.graph;
+function playerDestroyGraph() {
+  const graph = playerState.graph;
   if (!graph) return;
-  djState.graph = null;
+  playerState.graph = null;
   try { graph.el.pause(); } catch { /* Element may be gone. */ }
   graph.el.removeAttribute('src');
   try { graph.el.load(); } catch { /* Best effort cleanup. */ }
@@ -411,7 +409,7 @@ function djDestroyGraph() {
   musicRemoveOutput(graph.monitorEl);
 }
 
-function djSetSenderTrack(connection, track) {
+function playerSetSenderTrack(connection, track) {
   const parts = peerParts.get(connection);
   if (!parts?.music) return;
   parts.music.sender.replaceTrack(track)
@@ -419,279 +417,215 @@ function djSetSenderTrack(connection, track) {
     .catch((error) => logPc(`music sender replaceTrack failed error=${error?.message || 'unknown error'}`));
 }
 
-function djAttachAll(track = djState.graph?.track || null) {
-  for (const connection of peerConnections.values()) djSetSenderTrack(connection, track);
+function playerAttachAll(track = playerState.graph?.track || null) {
+  for (const connection of peerConnections.values()) playerSetSenderTrack(connection, track);
 }
 
 // Called once a peer connection has its music transceiver, so peers that join (or reconnect) later get the music track too.
 function musicOnTransceiversReady(connection) {
-  if (djState.active && djState.graph) djSetSenderTrack(connection, djState.graph.track);
+  if (playerState.active && playerState.graph) playerSetSenderTrack(connection, playerState.graph.track);
 }
 
-function djBindElement(el) {
-  const changed = () => { renderMusic(); djScheduleBroadcast(); };
+function playerBindElement(el) {
+  const changed = () => { if (!playerState.itemId) return; renderMusic(); playerScheduleBroadcast(); };
   el.addEventListener('play', changed);
   el.addEventListener('pause', changed);
   el.addEventListener('seeked', changed);
   el.addEventListener('loadedmetadata', changed);
-  el.addEventListener('durationchange', () => renderMusic());
+  el.addEventListener('durationchange', () => { if (playerState.itemId) renderMusic(); });
   el.addEventListener('timeupdate', () => renderMusicProgress());
-  el.addEventListener('ended', () => { void djAdvance(); });
+  el.addEventListener('ended', () => {
+    if (!playerState.itemId || playerState.priming) return;
+    musicSendQuiet({ type: 'music-ended', itemId: playerState.itemId });
+  });
   el.addEventListener('error', () => {
-    if (!el.currentSrc && !el.getAttribute('src')) return;
-    const title = djState.library.get(djState.currentId)?.name || t('This file');
+    if (!playerState.itemId || (!el.currentSrc && !el.getAttribute('src'))) return;
+    const title = musicCurrentItem()?.title || t('This file');
     musicSetStatus(t('{name} could not be played on this device.', { name: title }), true);
     logPc(`music element error code=${el.error?.code ?? '?'} message=${JSON.stringify(el.error?.message || '')}`);
+    musicSendQuiet({ type: 'music-error', itemId: playerState.itemId });
   });
 }
 
-async function djStart() {
-  if (djState.active) return;
-  djState.active = true;
-  logPc('music dj start');
-  try {
-    djEnsureGraph();
-    djAttachAll();
-  } catch (error) {
-    musicSetStatus(error.message || t('Could not start the music engine.'), true);
-    logPc(`music engine failed error=${error?.message || 'unknown error'}`);
-  }
-  djState.queue = djLoadSavedQueue();
-  djState.index = -1;
-  djState.currentId = '';
-  clearInterval(djState.intervalTimer);
-  djState.intervalTimer = setInterval(djBroadcastNow, MUSIC_STATE_INTERVAL_MS);
-  if (musicPanel) musicPanel.open = true;
-  await djRefreshLibrary();
-  renderMusic();
+// Called from a tap inside the music panel: unlocks the (single, reused) audio element for later remote-started playback.
+function playerPrime() {
+  if (playerState.primed || playerState.itemId || !playerState.library.size) return;
+  let graph;
+  try { graph = playerEnsureGraph(); } catch { return; }
+  playerState.primed = true;
+  playerState.priming = true;
+  const el = graph.el;
+  const finish = () => {
+    playerState.priming = false;
+    if (!playerState.itemId) {
+      el.removeAttribute('src');
+      try { el.load(); } catch { /* Best effort cleanup. */ }
+    }
+  };
+  el.src = MUSIC_SILENT_WAV;
+  el.play().then(finish, finish);
 }
 
-function djStop() {
-  if (!djState.active && !djState.graph) return;
-  logPc('music dj stop');
-  djState.active = false;
-  djState.loadToken += 1;
-  clearTimeout(djState.broadcastTimer);
-  clearInterval(djState.intervalTimer);
-  djState.intervalTimer = null;
-  djAttachAll(null);
-  djDestroyGraph();
-  djState.index = -1;
-  djState.currentId = '';
-  djState.seeking = false;
-}
-
-async function djRefreshLibrary() {
-  try {
-    const items = await libraryList();
-    djState.library = new Map(items.map((item) => [item.id, item]));
-    const before = djState.queue.length;
-    djState.queue = djState.queue.filter((id) => djState.library.has(id));
-    if (djState.queue.length !== before) djSaveQueue();
-  } catch (error) {
-    musicSetStatus(error.message || t('Could not open the music library.'), true);
-  }
-  renderDjLibrary();
-  renderDjQueue();
-}
-
-function djBuildState() {
-  const el = djState.graph?.el;
-  const meta = djState.library.get(djState.currentId);
-  const duration = el && Number.isFinite(el.duration) ? el.duration : (meta?.duration || 0);
+function playerBuildState() {
+  const el = playerState.graph?.el;
   return {
-    title: meta?.name || '',
-    nextTitle: djState.library.get(djState.queue[djState.index + 1])?.name || '',
-    playing: Boolean(el && djState.currentId && !el.paused && !el.ended),
+    itemId: playerState.itemId,
+    playing: Boolean(el && !el.paused && !el.ended),
     position: el ? el.currentTime || 0 : 0,
-    duration,
-    index: Math.max(0, djState.index),
-    queueCount: djState.queue.length
+    duration: el && Number.isFinite(el.duration) ? el.duration : 0
   };
 }
 
-function djBroadcastNow() {
-  clearTimeout(djState.broadcastTimer);
-  if (!djState.active) return;
-  musicSendQuiet({ type: 'music-state', state: djBuildState() });
+function playerBroadcastNow() {
+  clearTimeout(playerState.broadcastTimer);
+  if (!playerState.active || !playerState.itemId) return;
+  musicSendQuiet({ type: 'music-state', ...playerBuildState() });
 }
 
 // Coalesce bursts of events (load, play, seeked) into one trailing update.
-function djScheduleBroadcast() {
-  if (!djState.active) return;
-  clearTimeout(djState.broadcastTimer);
-  djState.broadcastTimer = setTimeout(djBroadcastNow, 200);
+function playerScheduleBroadcast() {
+  if (!playerState.active || !playerState.itemId) return;
+  clearTimeout(playerState.broadcastTimer);
+  playerState.broadcastTimer = setTimeout(playerBroadcastNow, 200);
 }
 
-async function djLoadIndex(index, { autoplay = false } = {}) {
-  const id = djState.queue[index];
-  const meta = djState.library.get(id);
-  if (!id || !meta) return false;
-  const token = ++djState.loadToken;
-  let blob;
-  try { blob = await libraryGetBlob(id); } catch (error) {
-    musicSetStatus(error.message || t('Could not read the file.'), true);
-    return false;
-  }
-  if (token !== djState.loadToken || !djState.active) return false;
-  if (!blob) {
-    musicSetStatus(t('{name} is missing from the library.', { name: meta.name }), true);
-    return false;
-  }
-  let graph;
-  try { graph = djEnsureGraph(); } catch (error) {
-    musicSetStatus(error.message, true);
-    return false;
-  }
-  if (graph.objectUrl) URL.revokeObjectURL(graph.objectUrl);
-  graph.objectUrl = URL.createObjectURL(blob);
-  graph.el.src = graph.objectUrl;
-  djState.index = index;
-  djState.currentId = id;
-  logPc(`music track loaded title=${JSON.stringify(meta.name)} index=${index}`);
-  renderMusic();
-  renderDjQueue();
-  if (autoplay) {
-    try {
-      await resumeSharedAudioContext();
-      await graph.el.play();
-    } catch (error) {
-      if (error?.name !== 'AbortError') musicSetStatus(t('Tap Play to start the music.'), true);
-    }
-  }
-  djScheduleBroadcast();
-  return true;
-}
-
-async function djTogglePlay() {
-  if (!djState.active) return;
+async function playerPlay() {
+  const el = playerState.graph?.el;
+  if (!el || !playerState.itemId) return;
   await resumeSharedAudioContext();
-  if (!djState.currentId) {
-    if (!djState.queue.length) { musicSetStatus(t('Add a track to the queue first.')); return; }
-    await djLoadIndex(0, { autoplay: true });
+  try {
+    await el.play();
+    playerState.needsTap = false;
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    playerState.needsTap = true;
+    musicSetStatus(t('Your device needs a tap to start the music.'), true);
+  }
+  renderMusic();
+}
+
+// The server asked this device to load one of its tracks (music-load).
+async function musicOnLoad(message) {
+  const itemId = typeof message.itemId === 'string' ? message.itemId : '';
+  const trackId = typeof message.trackId === 'string' ? message.trackId : '';
+  if (!itemId || !trackId) return;
+  let graph;
+  try {
+    playerState.active = true;
+    graph = playerEnsureGraph();
+    playerAttachAll();
+  } catch (error) {
+    musicSetStatus(error.message || t('Could not start the music engine.'), true);
+    logPc(`music engine failed error=${error?.message || 'unknown error'}`);
+    musicSendQuiet({ type: 'music-error', itemId });
     return;
   }
-  const el = djState.graph?.el;
-  if (!el) return;
-  if (el.paused || el.ended) {
-    if (el.ended) el.currentTime = 0;
-    try { await el.play(); } catch (error) { if (error?.name !== 'AbortError') musicSetStatus(t('Could not start playback.'), true); }
-  } else el.pause();
-}
-
-async function djNext() {
-  if (!djState.active) return;
-  if (djState.index + 1 < djState.queue.length) await djLoadIndex(djState.index + 1, { autoplay: true });
-  else musicSetStatus(t('This is the last track in the queue.'));
-}
-
-async function djPrevious() {
-  if (!djState.active) return;
-  const el = djState.graph?.el;
-  if (el && el.currentTime > 3) el.currentTime = 0;
-  else if (djState.index > 0) await djLoadIndex(djState.index - 1, { autoplay: true });
-  else if (el) el.currentTime = 0;
-}
-
-// Track ended: go on with the queue, or stay on the last track when it is over.
-async function djAdvance() {
-  if (!djState.active) return;
-  if (djState.index + 1 < djState.queue.length) await djLoadIndex(djState.index + 1, { autoplay: true });
-  else {
-    const el = djState.graph?.el;
-    if (el) el.currentTime = 0;
-    renderMusic();
-    djScheduleBroadcast();
+  const el = graph.el;
+  // Same track already loaded (the signaling connection was only restored): keep playing, just report.
+  if (message.resume && playerState.itemId === itemId && el.getAttribute('src')) {
+    if (el.ended) musicSendQuiet({ type: 'music-ended', itemId });
+    else playerBroadcastNow();
+    return;
   }
-}
-
-function djSeek(seconds) {
-  const el = djState.graph?.el;
-  if (!el || !djState.currentId || !Number.isFinite(seconds)) return;
-  el.currentTime = Math.max(0, seconds);
-}
-
-async function djPlayNow(id) {
-  if (!djState.active) return;
-  let index = djState.queue.indexOf(id);
-  if (index < 0) {
-    index = djState.index + 1;
-    djState.queue.splice(index, 0, id);
-    djSaveQueue();
+  const token = ++playerState.loadToken;
+  let blob = null;
+  try { blob = await libraryGetBlob(trackId); } catch (error) {
+    musicSetStatus(error.message || t('Could not read the file.'), true);
   }
-  await djLoadIndex(index, { autoplay: true });
-}
-
-function djEnqueue(id) {
-  if (!djState.active || !djState.library.has(id)) return;
-  djState.queue.push(id);
-  djSaveQueue();
-  renderDjQueue();
+  if (token !== playerState.loadToken || !playerState.active) return;
+  if (!blob) {
+    const title = music.queue.find((item) => item.id === itemId)?.title || t('This file');
+    musicSetStatus(t('{name} is missing from the library.', { name: title }), true);
+    musicSendQuiet({ type: 'music-error', itemId });
+    return;
+  }
+  playerState.priming = false;
+  if (graph.objectUrl) URL.revokeObjectURL(graph.objectUrl);
+  graph.objectUrl = URL.createObjectURL(blob);
+  playerState.itemId = itemId;
+  playerState.needsTap = false;
+  const startAt = Number(message.position) > 0 ? Number(message.position) : 0;
+  if (startAt > 0) el.addEventListener('loadedmetadata', () => { try { el.currentTime = startAt; } catch { /* Seeking is best effort. */ } }, { once: true });
+  el.src = graph.objectUrl;
+  logPc(`music track loaded item=${itemId.slice(0, 8)} autoplay=${message.autoplay === true}`);
   renderMusic();
-  djScheduleBroadcast();
+  if (message.autoplay === true) await playerPlay();
+  playerScheduleBroadcast();
 }
 
-async function djRemoveFromQueue(position) {
-  if (!djState.active || position < 0 || position >= djState.queue.length) return;
-  const el = djState.graph?.el;
-  const wasPlaying = Boolean(el && !el.paused && !el.ended);
-  djState.queue.splice(position, 1);
-  djSaveQueue();
-  if (position < djState.index) {
-    djState.index -= 1;
-  } else if (position === djState.index) {
-    djState.loadToken += 1;
-    if (el) {
-      el.pause();
-      el.removeAttribute('src');
-      try { el.load(); } catch { /* Best effort cleanup. */ }
-      if (djState.graph.objectUrl) URL.revokeObjectURL(djState.graph.objectUrl);
-      djState.graph.objectUrl = '';
-    }
-    djState.currentId = '';
-    djState.index = -1;
-    if (wasPlaying && djState.queue[position]) await djLoadIndex(position, { autoplay: true });
-  }
-  renderDjQueue();
-  renderMusic();
-  djScheduleBroadcast();
-}
-
-function djClearQueue() {
-  if (!djState.active) return;
-  djState.loadToken += 1;
-  const graph = djState.graph;
+// Release the music track (the queue moved on to another owner's track, or the queue was cleared).
+function playerStop() {
+  playerState.active = false;
+  playerState.loadToken += 1;
+  clearTimeout(playerState.broadcastTimer);
+  playerState.needsTap = false;
+  playerState.seeking = false;
+  playerAttachAll(null);
+  const graph = playerState.graph;
   if (graph) {
-    graph.el.pause();
+    try { graph.el.pause(); } catch { /* Element may be gone. */ }
     graph.el.removeAttribute('src');
     try { graph.el.load(); } catch { /* Best effort cleanup. */ }
     if (graph.objectUrl) URL.revokeObjectURL(graph.objectUrl);
     graph.objectUrl = '';
   }
-  djState.queue = [];
-  djState.index = -1;
-  djState.currentId = '';
-  djSaveQueue();
-  renderDjQueue();
-  renderMusic();
-  djScheduleBroadcast();
+  playerState.itemId = '';
 }
 
-async function djDeleteFromLibrary(id) {
+function musicOnStop() {
+  if (!playerState.active && !playerState.itemId) return;
+  logPc('music stop');
+  playerStop();
+  renderMusic();
+}
+
+async function musicOnControl(message) {
+  const el = playerState.graph?.el;
+  if (!playerState.active || !el || !playerState.itemId) return;
+  if (message.op === 'pause') el.pause();
+  else if (message.op === 'resume') {
+    if (el.ended) el.currentTime = 0;
+    await playerPlay();
+  } else if (message.op === 'seek' && Number.isFinite(message.position)) {
+    el.currentTime = Math.max(0, message.position);
+  }
+}
+
+function musicOnNotice(message) {
+  if (message.code === 'track-failed') {
+    const text = t('{title} could not be played and was skipped.', message.params || { title: t('This file') });
+    musicSetStatus(text, true);
+    if (typeof showRoomToast === 'function') showRoomToast(text);
+  }
+}
+
+// ---------- my files (IndexedDB library on this device) ----------
+
+async function playerRefreshLibrary() {
+  try {
+    const items = await libraryList();
+    playerState.library = new Map(items.map((item) => [item.id, item]));
+  } catch (error) {
+    musicSetStatus(error.message || t('Could not open the music library.'), true);
+  }
+  renderLibrary();
+}
+
+async function playerDeleteFromLibrary(id) {
   try {
     await libraryRemove(id);
   } catch (error) {
     musicSetStatus(error.message || t('Could not delete the file.'), true);
     return;
   }
-  djState.library.delete(id);
-  for (let position = djState.queue.length - 1; position >= 0; position -= 1) {
-    if (djState.queue[position] === id) await djRemoveFromQueue(position);
+  playerState.library.delete(id);
+  for (const item of music.queue) {
+    if (item.trackId === id && item.ownerId && item.ownerId === localPeerId) musicSendQuiet({ type: 'music-cmd', action: 'remove', itemId: item.id });
   }
-  renderDjLibrary();
+  renderLibrary();
 }
 
-async function djAddFiles(fileList) {
+async function playerAddFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
   musicAddButton.disabled = true;
@@ -707,9 +641,9 @@ async function djAddFiles(fileList) {
       if (duration < 0) { problems.push(`${file.name}: ${t('this device cannot play this format')}`); continue; }
       try {
         const meta = await libraryAdd(file, duration);
-        djState.library.set(meta.id, meta);
+        playerState.library.set(meta.id, meta);
         added += 1;
-        renderDjLibrary();
+        renderLibrary();
       } catch (error) {
         problems.push(`${file.name}: ${error?.name === 'QuotaExceededError' ? t('not enough storage space') : (error?.message || t('could not be saved'))}`);
       }
@@ -722,53 +656,83 @@ async function djAddFiles(fileList) {
   musicSetStatus(problems.length ? `${summary} ${problems.join('; ')}` : summary, problems.length > 0);
 }
 
+// ---------- commands (anyone may add; controllers do the rest) ----------
+
+function musicEnqueue(meta, playNow = false) {
+  playerPrime();
+  musicSendQuiet({ type: 'music-add', trackId: meta.id, title: meta.name, duration: meta.duration > 0 ? meta.duration : 0, playNow: playNow && musicCanControl() });
+}
+
+function musicCommand(action, extra = {}) {
+  playerPrime();
+  musicSendQuiet({ type: 'music-cmd', action, ...extra });
+}
+
 // ---------- room state (every participant) ----------
 
 function musicApplyRoomMusic(info) {
   const next = info && typeof info === 'object' ? info : {};
-  music.djId = next.djId || null;
-  music.djName = next.djName || '';
-  music.state = next.state || null;
-  music.stateReceivedAt = performance.now();
-  if (music.djId && music.djId === localPeerId) void djStart();
-  else if (djState.active) djStop();
+  const wasPlayerBadge = music.playerId + String(music.playing);
+  music.controlMode = next.controlMode === 'all' ? 'all' : 'host';
+  music.queue = Array.isArray(next.queue) ? next.queue : [];
+  music.currentId = next.currentId || null;
+  music.playerId = next.playerId || null;
+  music.playing = next.playing === true;
+  music.position = Number(next.position) || 0;
+  music.duration = Number(next.duration) || 0;
+  music.receivedAt = performance.now();
+  // The server moved the music to somebody else (or cleared it): let go of our copy.
+  if (playerState.active && (!music.currentId || music.playerId !== localPeerId)) playerStop();
   renderMusic();
-  renderParticipants();
+  renderQueue();
+  if (wasPlayerBadge !== music.playerId + String(music.playing)) renderParticipants();
 }
 
+// Position/playing updates relayed from the device that plays the current track.
 function musicApplyState(state) {
-  if (!state || typeof state !== 'object' || !music.djId || isLocalDj()) return;
-  music.state = state;
-  music.stateReceivedAt = performance.now();
+  if (!state || typeof state !== 'object' || isLocalPlayer() || state.itemId !== music.currentId) return;
+  const badgeChanged = music.playing !== (state.playing === true);
+  music.playing = state.playing === true;
+  music.position = Number(state.position) || 0;
+  if (Number(state.duration) > 0) music.duration = Number(state.duration);
+  music.receivedAt = performance.now();
   renderMusic();
-}
-
-// A DJ whose signaling connection dropped may come back; until then show their music as paused.
-function musicOnPeerLeft(peerId, reason) {
-  if (peerId !== music.djId || !music.state || reason === 'leave' || reason === 'kick') return;
-  music.state = { ...musicCurrentState(), playing: false };
-  music.stateReceivedAt = performance.now();
-  renderMusic();
+  if (badgeChanged) renderParticipants();
 }
 
 function musicResetForCall() {
-  djStop();
+  playerStop();
+  playerDestroyGraph();
+  playerState.primed = false;
+  playerState.priming = false;
   musicClearAllRemote();
-  music.djId = null;
-  music.djName = '';
-  music.state = null;
+  music.controlMode = 'host';
+  music.queue = [];
+  music.currentId = null;
+  music.playerId = null;
+  music.playing = false;
+  music.position = 0;
+  music.duration = 0;
   musicPreviousBytes.clear();
   renderMusic();
+  renderQueue();
 }
 
 function musicCurrentState() {
-  if (isLocalDj() && djState.active) return djBuildState();
-  const state = music.state;
-  if (!state) return null;
-  let position = state.position || 0;
-  if (state.playing) position += (performance.now() - music.stateReceivedAt) / 1000;
-  if (state.duration > 0) position = Math.min(position, state.duration);
-  return { ...state, position };
+  const item = musicCurrentItem();
+  if (!item) return null;
+  let playing = music.playing;
+  let position = music.position || 0;
+  let duration = music.duration || item.duration || 0;
+  const el = playerState.graph?.el;
+  if (isLocalPlayer() && el && playerState.itemId === item.id) {
+    // The playing device knows its own position best.
+    playing = !el.paused && !el.ended;
+    position = el.currentTime || 0;
+    if (Number.isFinite(el.duration) && el.duration > 0) duration = el.duration;
+  } else if (playing) position += (performance.now() - music.receivedAt) / 1000;
+  if (duration > 0) position = Math.min(position, duration);
+  return { item, playing, position, duration };
 }
 
 // ---------- rendering ----------
@@ -780,7 +744,7 @@ function renderMusicProgress() {
   const position = state?.position || 0;
   musicProgressFill.style.width = duration > 0 ? `${Math.min(100, position / duration * 100)}%` : '0%';
   musicTime.textContent = `${musicFormatTime(position)} / ${duration > 0 ? musicFormatTime(duration) : '--:--'}`;
-  if (isLocalDj() && !djState.seeking) {
+  if (!playerState.seeking) {
     musicSeek.max = String(Math.max(0, Math.floor(duration)));
     musicSeek.value = String(Math.floor(position));
   }
@@ -788,38 +752,38 @@ function renderMusicProgress() {
 
 function renderMusic() {
   if (!musicPanel) return;
-  const local = isLocalDj();
-  const djName = music.djId ? (participants.get(music.djId)?.name || music.djName || t('Someone')) : '';
+  const controller = musicCanControl();
   const state = musicCurrentState();
-  const hasTrack = Boolean(state?.title);
+  const item = state?.item || null;
 
-  if (!music.djId) musicDjLine.textContent = t('Nobody is the DJ. Become the DJ to play music for everyone.');
-  else if (local) musicDjLine.textContent = t('You are the DJ. Everyone hears your music on a separate track from your voice.');
-  else musicDjLine.textContent = t('{name} is the DJ.', { name: djName });
+  if (music.controlMode === 'all') musicInfoLine.textContent = t('Everyone can control the music. Everyone adds tracks from their own device.');
+  else if (musicIsHost()) musicInfoLine.textContent = t('You control the music. Everyone adds tracks from their own device.');
+  else musicInfoLine.textContent = t('The host controls the music. You can add tracks from your own device.');
 
-  musicClaimButton.hidden = local || Boolean(music.djId && !musicIsHost());
-  musicClaimButton.textContent = t(music.djId ? 'Take over as DJ (host)' : 'Become DJ');
-  musicReleaseButton.hidden = !local;
-  musicDjControls.hidden = !local;
+  musicControlRow.hidden = !musicIsHost();
+  musicControlMode.value = music.controlMode;
+  musicControls.hidden = !controller;
+  musicTapStart.hidden = !(playerState.needsTap && playerState.active);
 
-  musicNow.hidden = !hasTrack;
-  if (hasTrack) {
-    musicTitle.textContent = state.title;
+  musicNow.hidden = !item;
+  if (item) {
+    musicTitle.textContent = item.title;
     const bits = [t(state.playing ? 'Playing' : 'Paused')];
-    if (state.queueCount > 1) bits.push(t('track {a} of {b}', { a: state.index + 1, b: state.queueCount }));
-    if (state.nextTitle) bits.push(t('next: {title}', { title: state.nextTitle }));
+    if (music.queue.length > 1) bits.push(t('track {a} of {b}', { a: music.queue.indexOf(item) + 1, b: music.queue.length }));
+    bits.push(t('from {name}', { name: item.ownerName || t('Someone') }));
+    if (!item.available) bits.push(t('Not available right now'));
     musicMeta.textContent = bits.join(' · ');
   }
 
-  if (!music.djId) musicSummaryStatus.textContent = t('No DJ');
-  else if (hasTrack) musicSummaryStatus.textContent = t(state.playing ? 'Playing: {title}' : 'Paused: {title}', { title: state.title });
-  else musicSummaryStatus.textContent = local ? t('You are the DJ') : t('DJ: {name}', { name: djName });
+  if (!music.queue.length) musicSummaryStatus.textContent = t('Queue is empty');
+  else if (item) musicSummaryStatus.textContent = t(state.playing ? 'Playing: {title}' : 'Paused: {title}', { title: item.title });
+  else musicSummaryStatus.textContent = t('Queue: {tracks}', { tracks: tn('tracks', music.queue.length) });
 
-  if (local) {
-    const playing = Boolean(state?.playing);
-    musicPlayButton.textContent = t(playing ? 'Pause' : 'Play');
-    musicSeek.disabled = !hasTrack || !(state.duration > 0);
-  }
+  if (controller) {
+    musicPlayButton.textContent = t(state?.playing ? 'Pause' : 'Play');
+    musicSeek.disabled = !item || !(state.duration > 0) || !item.available;
+    musicClearQueueButton.hidden = music.queue.length === 0;
+  } else musicClearQueueButton.hidden = true;
   renderMusicProgress();
 }
 
@@ -833,34 +797,53 @@ function musicButton(label, className, onClick, ariaLabel) {
   return button;
 }
 
-function renderDjQueue() {
+function renderQueue() {
   if (!musicQueueList) return;
   musicQueueList.replaceChildren();
-  musicClearQueueButton.hidden = djState.queue.length === 0;
-  if (!djState.queue.length) {
+  if (!music.queue.length) {
     const empty = document.createElement('li');
     empty.className = 'music-empty';
-    empty.textContent = t('The queue is empty. Add tracks from the library below.');
+    empty.textContent = t('The queue is empty. Add your own tracks from "My files" below.');
     musicQueueList.append(empty);
     return;
   }
-  djState.queue.forEach((id, position) => {
-    const meta = djState.library.get(id);
-    const item = document.createElement('li');
-    item.className = `music-row${position === djState.index ? ' is-current' : ''}`;
-    const title = musicButton(`${position + 1}. ${meta?.name || t('Missing file')}`, 'music-row-title', () => { void djLoadIndex(position, { autoplay: true }); });
-    const remove = musicButton('✕', 'music-row-action', () => { void djRemoveFromQueue(position); }, t('Remove {name} from the queue', { name: meta?.name || t('track') }));
-    item.append(title, remove);
-    musicQueueList.append(item);
+  const controller = musicCanControl();
+  music.queue.forEach((entry, position) => {
+    const row = document.createElement('li');
+    row.className = `music-row${entry.id === music.currentId ? ' is-current' : ''}${entry.available ? '' : ' is-unavailable'}`;
+    const info = document.createElement('span');
+    info.className = 'music-row-info';
+    const name = document.createElement('span');
+    name.className = 'music-row-name';
+    name.textContent = `${position + 1}. ${entry.title}`;
+    const detail = document.createElement('small');
+    const bits = [t('from {name}', { name: entry.ownerName || t('Someone') })];
+    if (entry.duration > 0) bits.push(musicFormatTime(entry.duration));
+    if (!entry.available) bits.push(t('Not available right now'));
+    detail.textContent = bits.join(' · ');
+    info.append(name, detail);
+    const actions = document.createElement('span');
+    actions.className = 'music-row-actions';
+    if (controller) {
+      if (entry.available) actions.append(musicButton('▶', 'music-row-action', () => musicCommand('play', { itemId: entry.id }), t('Play {name} now', { name: entry.title })));
+      if (position > 0) actions.append(musicButton('▲', 'music-row-action', () => musicCommand('move', { itemId: entry.id, delta: -1 }), t('Move {name} up', { name: entry.title })));
+      if (position < music.queue.length - 1) actions.append(musicButton('▼', 'music-row-action', () => musicCommand('move', { itemId: entry.id, delta: 1 }), t('Move {name} down', { name: entry.title })));
+    }
+    if (controller || (entry.ownerId && entry.ownerId === localPeerId)) {
+      actions.append(musicButton('✕', 'music-row-action', () => musicCommand('remove', { itemId: entry.id }), t('Remove {name} from the queue', { name: entry.title })));
+    }
+    row.append(info, actions);
+    musicQueueList.append(row);
   });
 }
 
-function renderDjLibrary() {
+function renderLibrary() {
   if (!musicLibraryList) return;
   musicLibraryList.replaceChildren();
-  const items = Array.from(djState.library.values());
+  const items = Array.from(playerState.library.values()).sort((a, b) => a.addedAt - b.addedAt);
   const total = items.reduce((sum, item) => sum + (item.size || 0), 0);
   musicLibraryInfo.textContent = items.length ? t('{files} · {size} stored on this device', { files: tn('files', items.length), size: musicFormatSize(total) }) : t('No files yet. Files stay on this device.');
+  const controller = musicCanControl();
   for (const meta of items) {
     const item = document.createElement('div');
     item.className = 'music-row';
@@ -874,10 +857,10 @@ function renderDjLibrary() {
     info.append(name, detail);
     const actions = document.createElement('span');
     actions.className = 'music-row-actions';
+    if (controller) actions.append(musicButton(t('Play now'), 'music-row-action', () => musicEnqueue(meta, true), t('Play {name} now', { name: meta.name })));
     actions.append(
-      musicButton(t('Play'), 'music-row-action', () => { void djPlayNow(meta.id); }, t('Play {name} now', { name: meta.name })),
-      musicButton(t('+ Queue'), 'music-row-action', () => djEnqueue(meta.id), t('Add {name} to the queue', { name: meta.name })),
-      musicButton(t('Delete'), 'music-row-action danger', () => { void djDeleteFromLibrary(meta.id); }, t('Delete {name} from the library', { name: meta.name }))
+      musicButton(t('+ Queue'), 'music-row-action', () => musicEnqueue(meta, false), t('Add {name} to the queue', { name: meta.name })),
+      musicButton(t('Delete'), 'music-row-action danger', () => { void playerDeleteFromLibrary(meta.id); }, t('Delete {name} from the library', { name: meta.name }))
     );
     item.append(info, actions);
     musicLibraryList.append(item);
@@ -890,14 +873,8 @@ if (musicPanel) {
   musicVolumeInput.value = String(musicVolume);
   musicSendLevelInput.value = String(musicSendLevel);
 
-  musicClaimButton.addEventListener('click', () => {
-    void resumeSharedAudioContext();
-    musicSendQuiet({ type: 'music-claim' });
-  });
-  musicReleaseButton.addEventListener('click', () => {
-    djStop();
-    musicSendQuiet({ type: 'music-release' });
-  });
+  // Any tap in the panel unlocks audio playback on this device for later, remotely started tracks.
+  musicPanel.addEventListener('click', () => { void resumeSharedAudioContext(); playerPrime(); }, true);
   musicVolumeInput.addEventListener('input', () => {
     musicVolume = Number(musicVolumeInput.value);
     try { localStorage.setItem(MUSIC_VOLUME_KEY, String(musicVolume)); } catch { /* Storage is optional. */ }
@@ -908,23 +885,26 @@ if (musicPanel) {
     try { localStorage.setItem(MUSIC_SEND_LEVEL_KEY, String(musicSendLevel)); } catch { /* Storage is optional. */ }
     musicApplySendLevel();
   });
-  musicPlayButton.addEventListener('click', () => { void djTogglePlay(); });
-  musicPrevButton.addEventListener('click', () => { void djPrevious(); });
-  musicNextButton.addEventListener('click', () => { void djNext(); });
+  musicControlMode.addEventListener('change', () => musicSendQuiet({ type: 'music-control-mode', mode: musicControlMode.value }));
+  musicTapStart.addEventListener('click', () => { void playerPlay(); });
+  musicPlayButton.addEventListener('click', () => musicCommand(musicCurrentState()?.playing ? 'pause' : 'resume'));
+  musicPrevButton.addEventListener('click', () => musicCommand('prev'));
+  musicNextButton.addEventListener('click', () => musicCommand('next'));
   musicSeek.addEventListener('input', () => {
-    djState.seeking = true;
+    playerState.seeking = true;
     musicTime.textContent = `${musicFormatTime(Number(musicSeek.value))} / ${musicFormatTime(Number(musicSeek.max))}`;
   });
   musicSeek.addEventListener('change', () => {
-    djSeek(Number(musicSeek.value));
-    djState.seeking = false;
+    musicCommand('seek', { position: Number(musicSeek.value) });
+    playerState.seeking = false;
   });
-  musicClearQueueButton.addEventListener('click', djClearQueue);
+  musicClearQueueButton.addEventListener('click', () => musicCommand('clear'));
   musicAddButton.addEventListener('click', () => musicFileInput.click());
-  musicFileInput.addEventListener('change', () => { void djAddFiles(musicFileInput.files); });
-  // Listeners see the DJ's position move between the DJ's updates.
+  musicFileInput.addEventListener('change', () => { void playerAddFiles(musicFileInput.files); });
+  // Listeners see the position move between updates; the playing device reports its state regularly.
   setInterval(renderMusicProgress, 500);
+  setInterval(playerBroadcastNow, MUSIC_STATE_INTERVAL_MS);
   renderMusic();
-  renderDjQueue();
-  renderDjLibrary();
+  renderQueue();
+  void playerRefreshLibrary();
 }

@@ -10,6 +10,7 @@ const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_COOLDOWN_MS = 30000;
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
+const MUSIC_MAX_QUEUE = 60;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
@@ -73,33 +74,159 @@ function clampNumber(value, min, max) {
   return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 }
 
-// Only the DJ's playback status lives on the server (no audio, no file names beyond the title).
-function sanitizeMusicState(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  return {
-    title: cleanMusicText(raw.title, 120),
-    nextTitle: cleanMusicText(raw.nextTitle, 120),
-    playing: raw.playing === true,
-    position: clampNumber(raw.position, 0, MUSIC_MAX_SECONDS),
-    duration: clampNumber(raw.duration, 0, MUSIC_MAX_SECONDS),
-    index: Math.floor(clampNumber(raw.index, 0, 999)),
-    queueCount: Math.floor(clampNumber(raw.queueCount, 0, 999)),
-    updatedAt: Date.now()
-  };
+// Stage 8b: the room keeps one shared queue in memory (no audio, only titles). Every item points at
+// the participant who added it (by clientId, so it re-attaches if they come back) and plays from that
+// participant's device: the server tells the owner which of their local tracks to load and play.
+function newMusic() {
+  return { controlMode: 'host', queue: [], currentId: null, playing: false, position: 0, duration: 0, updatedAt: 0 };
+}
+
+function isOnline(member) {
+  return Boolean(member?.socket) && member.socket.readyState === WebSocket.OPEN;
+}
+
+function memberByClientId(room, clientId) {
+  if (!clientId) return null;
+  for (const member of room.members.values()) if (member.clientId === clientId) return member;
+  return null;
+}
+
+function musicItemOwner(room, item) { return memberByClientId(room, item.ownerKey); }
+function musicItemAvailable(room, item) { return !item.failed && isOnline(musicItemOwner(room, item)); }
+function musicCurrentItem(room) { return room.music.queue.find((item) => item.id === room.music.currentId) || null; }
+function musicPlayer(room) { const item = musicCurrentItem(room); return item ? musicItemOwner(room, item) : null; }
+function canControlMusic(room, member) { return room.music.controlMode === 'all' || room.hostId === member.peerId; }
+
+function musicPosition(room) {
+  const music = room.music;
+  if (!music.playing) return music.position;
+  const moved = music.position + (Date.now() - music.updatedAt) / 1000;
+  return music.duration > 0 ? Math.min(music.duration, moved) : moved;
 }
 
 function publicMusic(room) {
-  const dj = room.music.djId ? room.members.get(room.music.djId) : null;
-  let state = room.music.state;
-  if (!dj || !state) state = null;
-  else if (state.playing) state = { ...state, position: Math.min(state.duration || MUSIC_MAX_SECONDS, state.position + (Date.now() - state.updatedAt) / 1000) };
-  if (state) { state = { ...state }; delete state.updatedAt; }
-  return { djId: dj ? dj.peerId : null, djName: dj ? dj.name : '', state };
+  const music = room.music;
+  const player = musicPlayer(room);
+  return {
+    controlMode: music.controlMode,
+    currentId: music.currentId,
+    playerId: player ? player.peerId : null,
+    playing: music.playing,
+    position: musicPosition(room),
+    duration: music.duration,
+    queue: music.queue.map((item) => {
+      const owner = musicItemOwner(room, item);
+      return {
+        id: item.id,
+        trackId: item.trackId,
+        title: item.title,
+        duration: item.duration,
+        ownerId: owner ? owner.peerId : null,
+        ownerName: owner ? owner.name : item.ownerName,
+        available: musicItemAvailable(room, item)
+      };
+    })
+  };
 }
 
-function broadcastMusicDj(room) {
-  const message = { type: 'music-dj', music: publicMusic(room) };
+function broadcastMusic(room) {
+  const message = { type: 'music', music: publicMusic(room) };
   for (const member of onlineMembers(room)) send(member.socket, message);
+}
+
+function musicError(socket, code, message, params) {
+  send(socket, { type: 'error', code, message, ...(params ? { params } : {}) });
+}
+
+// Stops whatever is playing: the owner's device releases the music track.
+function musicStopCurrent(room) {
+  const music = room.music;
+  const player = musicPlayer(room);
+  if (isOnline(player)) send(player.socket, { type: 'music-stop' });
+  music.currentId = null;
+  music.playing = false;
+  music.position = 0;
+  music.duration = 0;
+  music.updatedAt = Date.now();
+}
+
+// The item must be available (owner online). The owner's device loads it; the previous owner's device lets go.
+function musicStartItem(room, item, autoplay) {
+  const music = room.music;
+  const owner = musicItemOwner(room, item);
+  const previous = musicPlayer(room);
+  if (isOnline(previous) && previous !== owner) send(previous.socket, { type: 'music-stop' });
+  music.currentId = item.id;
+  music.playing = autoplay;
+  music.position = 0;
+  music.duration = item.duration || 0;
+  music.updatedAt = Date.now();
+  if (isOnline(owner)) send(owner.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, autoplay, position: 0 });
+}
+
+function musicFindNext(room, fromIndex) {
+  const { queue } = room.music;
+  for (let index = fromIndex + 1; index < queue.length; index += 1) if (musicItemAvailable(room, queue[index])) return queue[index];
+  return null;
+}
+
+function musicFindPrevious(room, fromIndex) {
+  const { queue } = room.music;
+  for (let index = fromIndex - 1; index >= 0; index -= 1) if (musicItemAvailable(room, queue[index])) return queue[index];
+  return null;
+}
+
+// Current track finished (or failed): continue with the next playable one, or stay on this one, paused at 0.
+function musicAdvanceAfterEnd(room) {
+  const music = room.music;
+  const index = music.queue.findIndex((item) => item.id === music.currentId);
+  const next = musicFindNext(room, index);
+  if (next) return musicStartItem(room, next, true);
+  music.playing = false;
+  music.position = 0;
+  music.updatedAt = Date.now();
+}
+
+function musicRemoveItem(room, item) {
+  const music = room.music;
+  const index = music.queue.indexOf(item);
+  if (index < 0) return;
+  const wasCurrent = item.id === music.currentId;
+  const wasPlaying = wasCurrent && music.playing;
+  if (wasCurrent) musicStopCurrent(room);
+  music.queue.splice(index, 1);
+  if (wasPlaying) {
+    const next = music.queue.slice(index).find((candidate) => musicItemAvailable(room, candidate));
+    if (next) musicStartItem(room, next, true);
+  }
+}
+
+// A member left the room: their items go away on leave/kick, and stay (unavailable) when they only lost connection.
+function musicOnMemberGone(room, member, reason) {
+  const music = room.music;
+  if (!music.queue.some((item) => item.ownerKey === member.clientId)) return;
+  const currentIndex = music.queue.findIndex((item) => item.id === music.currentId);
+  const wasCurrentMine = currentIndex >= 0 && music.queue[currentIndex].ownerKey === member.clientId;
+  const wasPlaying = wasCurrentMine && music.playing;
+  const after = music.queue.slice(currentIndex + 1).filter((item) => item.ownerKey !== member.clientId);
+  const dropItems = reason === 'leave' || reason === 'kick';
+  if (dropItems) music.queue = music.queue.filter((item) => item.ownerKey !== member.clientId);
+  if (wasCurrentMine) {
+    music.playing = false;
+    music.updatedAt = Date.now();
+    if (dropItems) { music.currentId = null; music.position = 0; music.duration = 0; }
+    if (wasPlaying) {
+      const next = after.find((item) => musicItemAvailable(room, item));
+      if (next) musicStartItem(room, next, true);
+    }
+  }
+}
+
+// A returning owner of the current track gets it loaded again, paused at the room's position.
+function musicResyncPlayer(room, member) {
+  const item = musicCurrentItem(room);
+  if (!item || item.failed || item.ownerKey !== member.clientId || !isOnline(member)) return;
+  send(member.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, autoplay: false, position: musicPosition(room), resume: true });
 }
 
 app.get('/sw.js', (_req, res) => {
@@ -153,11 +280,10 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
     rooms.delete(room.code);
     return;
   }
-  const djLeft = room.music.djId === peerId;
-  if (djLeft) room.music = { djId: null, state: null };
+  musicOnMemberGone(room, member, reason);
   const hostSummary = transferHostIfNeeded(room);
   broadcastRoomSettings(room, hostSummary);
-  if (djLeft) broadcastMusicDj(room);
+  broadcastMusic(room);
 }
 
 function removeFromRoom(socket, reason = 'leave') {
@@ -181,6 +307,7 @@ function markDisconnected(socket) {
   socket.clientId = null;
   for (const peer of onlineMembers(room)) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'disconnect' });
   broadcastRoomSettings(room);
+  if (room.music.queue.some((item) => item.ownerKey === member.clientId)) broadcastMusic(room);
   clearTimeout(member.disconnectTimer);
   member.disconnectTimer = setTimeout(() => {
     const current = room.members.get(member.peerId);
@@ -206,7 +333,7 @@ function createRoomRecord(code, options, hostId) {
     locked: false,
     defaultMode: options.defaultMode,
     hostId,
-    music: { djId: null, state: null },
+    music: newMusic(),
     members: new Map()
   };
 }
@@ -271,6 +398,8 @@ function handleCreateRoom(socket, message) {
     const peers = onlineMembers(priorRoom).filter((peer) => peer.peerId !== priorMember.peerId);
     send(socket, joinMessage(priorRoom, priorMember, peers, true, true));
     broadcastRoomSettings(priorRoom);
+    broadcastMusic(priorRoom);
+    musicResyncPlayer(priorRoom, priorMember);
     return;
   }
 
@@ -383,6 +512,8 @@ function handleJoinRoom(socket, message) {
     for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value, resumed: true });
   }
   broadcastRoomSettings(room);
+  broadcastMusic(room);
+  musicResyncPlayer(room, member);
   console.log(`[room] join ${roomCode} ${String(member.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
 }
 
@@ -455,46 +586,162 @@ function handleKick(socket, message) {
   console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
 }
 
-function handleMusicClaim(socket) {
+function handleMusicAdd(socket, message) {
   const context = socketMember(socket);
-  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before using music.' });
+  if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
   const { room, member } = context;
-  const current = room.music.djId ? room.members.get(room.music.djId) : null;
-  const currentOnline = Boolean(current?.socket);
-  if (current && currentOnline && current.peerId !== member.peerId && room.hostId !== member.peerId) {
-    return send(socket, { type: 'error', code: 'dj-taken', message: `${current.name} is already the DJ.`, params: { name: current.name } });
+  const music = room.music;
+  const trackId = typeof message.trackId === 'string' ? message.trackId.trim() : '';
+  if (!trackId || trackId.length > 80) return musicError(socket, 'invalid-input', 'Unknown track.');
+  if (music.queue.length >= MUSIC_MAX_QUEUE) return musicError(socket, 'queue-full', `The queue is full (maximum ${MUSIC_MAX_QUEUE} tracks).`, { max: MUSIC_MAX_QUEUE });
+  const item = {
+    id: randomUUID(),
+    ownerKey: member.clientId,
+    ownerName: member.name,
+    trackId,
+    title: cleanMusicText(message.title, 120) || 'Track',
+    duration: clampNumber(message.duration, 0, MUSIC_MAX_SECONDS),
+    failed: false
+  };
+  music.queue.push(item);
+  if (message.playNow === true && canControlMusic(room, member)) musicStartItem(room, item, true);
+  console.log(`[music] add ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastMusic(room);
+}
+
+function handleMusicCmd(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
+  const { room, member } = context;
+  const music = room.music;
+  const action = typeof message.action === 'string' ? message.action : '';
+  const item = typeof message.itemId === 'string' ? music.queue.find((candidate) => candidate.id === message.itemId) : null;
+  const controller = canControlMusic(room, member);
+
+  if (action === 'remove') {
+    if (!item) return;
+    if (item.ownerKey !== member.clientId && !controller) return musicError(socket, 'music-not-allowed', 'Only the host can control the music in this room.');
+    musicRemoveItem(room, item);
+    return broadcastMusic(room);
   }
-  if (current?.peerId === member.peerId) return broadcastMusicDj(room);
-  room.music = { djId: member.peerId, state: null };
-  console.log(`[music] dj ${room.code} ${String(member.peerId).slice(0, 12)}`);
-  broadcastMusicDj(room);
+  if (!controller) return musicError(socket, 'music-not-allowed', 'Only the host can control the music in this room.');
+
+  const currentIndex = music.queue.findIndex((candidate) => candidate.id === music.currentId);
+  const current = currentIndex >= 0 ? music.queue[currentIndex] : null;
+  const player = musicPlayer(room);
+
+  if (action === 'play') {
+    if (!item) return;
+    if (!musicItemAvailable(room, item)) return musicError(socket, 'music-unavailable', 'This track is not available right now because its owner is away.');
+    musicStartItem(room, item, true);
+  } else if (action === 'pause') {
+    if (!current || !music.playing) return;
+    music.position = musicPosition(room);
+    music.playing = false;
+    music.updatedAt = Date.now();
+    if (isOnline(player)) send(player.socket, { type: 'music-control', op: 'pause' });
+  } else if (action === 'resume') {
+    if (!current) {
+      const first = musicFindNext(room, -1);
+      if (!first) return musicError(socket, 'music-unavailable', 'This track is not available right now because its owner is away.');
+      musicStartItem(room, first, true);
+    } else {
+      if (!musicItemAvailable(room, current)) return musicError(socket, 'music-unavailable', 'This track is not available right now because its owner is away.');
+      music.position = musicPosition(room);
+      music.playing = true;
+      music.updatedAt = Date.now();
+      send(player.socket, { type: 'music-control', op: 'resume' });
+    }
+  } else if (action === 'next') {
+    const next = musicFindNext(room, currentIndex);
+    if (!next) return musicError(socket, 'music-last', 'This is the last track in the queue.');
+    musicStartItem(room, next, true);
+  } else if (action === 'prev') {
+    if (current && musicPosition(room) > 3) {
+      music.position = 0;
+      music.updatedAt = Date.now();
+      if (isOnline(player)) send(player.socket, { type: 'music-control', op: 'seek', position: 0 });
+    } else {
+      const previous = current ? musicFindPrevious(room, currentIndex) : null;
+      if (previous) musicStartItem(room, previous, music.playing);
+      else if (current && isOnline(player)) {
+        music.position = 0;
+        music.updatedAt = Date.now();
+        send(player.socket, { type: 'music-control', op: 'seek', position: 0 });
+      }
+    }
+  } else if (action === 'seek') {
+    if (!current || !isOnline(player)) return;
+    const position = clampNumber(message.position, 0, music.duration > 0 ? music.duration : MUSIC_MAX_SECONDS);
+    music.position = position;
+    music.updatedAt = Date.now();
+    send(player.socket, { type: 'music-control', op: 'seek', position });
+  } else if (action === 'clear') {
+    musicStopCurrent(room);
+    music.queue = [];
+  } else if (action === 'move') {
+    if (!item || (message.delta !== -1 && message.delta !== 1)) return;
+    const from = music.queue.indexOf(item);
+    const to = from + message.delta;
+    if (to < 0 || to >= music.queue.length) return;
+    [music.queue[from], music.queue[to]] = [music.queue[to], music.queue[from]];
+  } else {
+    return musicError(socket, 'invalid-input', 'Unknown music action.');
+  }
+  console.log(`[music] ${action} ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastMusic(room);
 }
 
-function handleMusicRelease(socket) {
+function handleMusicControlMode(socket, message) {
   const context = socketMember(socket);
-  if (!context) return;
+  if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
   const { room, member } = context;
-  if (room.music.djId !== member.peerId) return;
-  room.music = { djId: null, state: null };
-  console.log(`[music] release ${room.code} ${String(member.peerId).slice(0, 12)}`);
-  broadcastMusicDj(room);
+  if (room.hostId !== member.peerId) return musicError(socket, 'not-host', 'Only the room host can change settings.');
+  if (message.mode !== 'host' && message.mode !== 'all') return musicError(socket, 'invalid-input', 'Unknown music setting.');
+  room.music.controlMode = message.mode;
+  console.log(`[music] control ${room.code} ${message.mode}`);
+  broadcastMusic(room);
 }
 
+// The owner's device reports what it is really doing; the server mirrors it to everyone else.
 function handleMusicState(socket, message) {
   const context = socketMember(socket);
   if (!context) return;
   const { room, member } = context;
-  if (room.music.djId !== member.peerId) return;
+  const music = room.music;
+  if (musicPlayer(room) !== member || message.itemId !== music.currentId) return;
+  const playing = message.playing === true;
   const now = Date.now();
-  if (socket.lastMusicStateAt && now - socket.lastMusicStateAt < MUSIC_STATE_MIN_INTERVAL_MS) return;
+  if (playing === music.playing && socket.lastMusicStateAt && now - socket.lastMusicStateAt < MUSIC_STATE_MIN_INTERVAL_MS) return;
   socket.lastMusicStateAt = now;
-  const state = sanitizeMusicState(message.state);
-  if (!state) return;
-  room.music.state = state;
-  const relay = publicMusic(room).state;
-  for (const peer of onlineMembers(room)) {
-    if (peer.peerId !== member.peerId) send(peer.socket, { type: 'music-state', state: relay });
+  music.playing = playing;
+  music.position = clampNumber(message.position, 0, MUSIC_MAX_SECONDS);
+  const duration = clampNumber(message.duration, 0, MUSIC_MAX_SECONDS);
+  if (duration > 0) music.duration = duration;
+  music.updatedAt = now;
+  const relay = { type: 'music-state', state: { itemId: music.currentId, playing: music.playing, position: music.position, duration: music.duration } };
+  for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, relay);
+}
+
+// 'ended' and 'error' both come from the owner's device for the current track.
+function handleMusicEnded(socket, message, failed) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const music = room.music;
+  const item = musicCurrentItem(room);
+  if (!item || musicPlayer(room) !== member || message.itemId !== item.id) return;
+  if (failed) {
+    item.failed = true;
+    const notice = { type: 'music-notice', code: 'track-failed', params: { title: item.title } };
+    for (const peer of onlineMembers(room)) send(peer.socket, notice);
   }
+  if (failed && !music.playing) {
+    music.updatedAt = Date.now();
+  } else {
+    musicAdvanceAfterEnd(room);
+  }
+  broadcastMusic(room);
 }
 
 wss.on('connection', (socket) => {
@@ -530,9 +777,12 @@ wss.on('connection', (socket) => {
     if (message.type === 'join') return handleJoinRoom(socket, message);
     if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
     if (message.type === 'kick') return handleKick(socket, message);
-    if (message.type === 'music-claim') return handleMusicClaim(socket);
-    if (message.type === 'music-release') return handleMusicRelease(socket);
+    if (message.type === 'music-add') return handleMusicAdd(socket, message);
+    if (message.type === 'music-cmd') return handleMusicCmd(socket, message);
+    if (message.type === 'music-control-mode') return handleMusicControlMode(socket, message);
     if (message.type === 'music-state') return handleMusicState(socket, message);
+    if (message.type === 'music-ended') return handleMusicEnded(socket, message, false);
+    if (message.type === 'music-error') return handleMusicEnded(socket, message, true);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');

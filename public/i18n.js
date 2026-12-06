@@ -12,6 +12,11 @@ const I18N_PLURALS = {
     uk: ['{n} учасник', '{n} учасники', '{n} учасників'],
     ru: ['{n} участник', '{n} участника', '{n} участников']
   },
+  tracks: {
+    en: ['{n} track', '{n} tracks'],
+    uk: ['{n} трек', '{n} треки', '{n} треків'],
+    ru: ['{n} трек', '{n} трека', '{n} треков']
+  },
   files: {
     en: ['{n} file', '{n} files'],
     uk: ['{n} файл', '{n} файли', '{n} файлів'],
@@ -224,7 +229,29 @@ const I18N_DICTIONARY = {
     'The host set the default sound quality to Voice.': 'Господар встановив якість звуку за замовчуванням: «Голос».',
     'The host set the default sound quality to High quality.': 'Господар встановив якість звуку за замовчуванням: «Висока якість».',
     'The host changed the room password.': 'Господар змінив пароль кімнати.',
-    'The host removed the room password.': 'Господар прибрав пароль кімнати.'
+    'The host removed the room password.': 'Господар прибрав пароль кімнати.',
+    'Queue is empty': 'Черга порожня',
+    'Queue: {tracks}': 'Черга: {tracks}',
+    'Everyone can control the music. Everyone adds tracks from their own device.': 'Музикою керують усі. Кожен додає треки зі свого пристрою.',
+    'You control the music. Everyone adds tracks from their own device.': 'Музикою керуєте ви. Кожен додає треки зі свого пристрою.',
+    'The host controls the music. You can add tracks from your own device.': 'Музикою керує господар. Ви можете додавати треки зі свого пристрою.',
+    'Who controls the music': 'Хто керує музикою',
+    'Only the host': 'Лише господар',
+    'Everyone': 'Усі',
+    'from {name}': 'від {name}',
+    'Not available right now': 'Зараз недоступний',
+    'Tap to start the music': 'Торкніться, щоб почати музику',
+    'Your device needs a tap to start the music.': 'Щоб почати музику, пристрою потрібен дотик.',
+    'My files': 'Мої файли',
+    'Play now': 'Грати зараз',
+    'Move {name} up': 'Підняти «{name}» вище',
+    'Move {name} down': 'Опустити «{name}» нижче',
+    'Only the host can control the music in this room.': 'У цій кімнаті музикою керує лише господар.',
+    'The queue is full (maximum {max} tracks).': 'Черга заповнена (максимум {max} треків).',
+    'This track is not available right now because its owner is away.': 'Цей трек зараз недоступний: його власника немає в кімнаті.',
+    '{title} could not be played and was skipped.': '«{title}» не вдалося відтворити, трек пропущено.',
+    'The queue is empty. Add your own tracks from "My files" below.': 'Черга порожня. Додайте свої треки з розділу «Мої файли» нижче.',
+    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Кожен трек грає з пристрою того, хто його додав, тож цей учасник має лишатися в кімнаті.'
   },
   ru: {
     '+ Queue': '+ В очередь',
@@ -429,7 +456,29 @@ const I18N_DICTIONARY = {
     'The host set the default sound quality to Voice.': 'Хозяин установил качество звука по умолчанию: «Голос».',
     'The host set the default sound quality to High quality.': 'Хозяин установил качество звука по умолчанию: «Высокое качество».',
     'The host changed the room password.': 'Хозяин изменил пароль комнаты.',
-    'The host removed the room password.': 'Хозяин убрал пароль комнаты.'
+    'The host removed the room password.': 'Хозяин убрал пароль комнаты.',
+    'Queue is empty': 'Очередь пуста',
+    'Queue: {tracks}': 'Очередь: {tracks}',
+    'Everyone can control the music. Everyone adds tracks from their own device.': 'Музыкой управляют все. Каждый добавляет треки со своего устройства.',
+    'You control the music. Everyone adds tracks from their own device.': 'Музыкой управляете вы. Каждый добавляет треки со своего устройства.',
+    'The host controls the music. You can add tracks from your own device.': 'Музыкой управляет хозяин. Вы можете добавлять треки со своего устройства.',
+    'Who controls the music': 'Кто управляет музыкой',
+    'Only the host': 'Только хозяин',
+    'Everyone': 'Все',
+    'from {name}': 'от {name}',
+    'Not available right now': 'Сейчас недоступен',
+    'Tap to start the music': 'Нажмите, чтобы начать музыку',
+    'Your device needs a tap to start the music.': 'Чтобы начать музыку, устройству нужно нажатие.',
+    'My files': 'Мои файлы',
+    'Play now': 'Играть сейчас',
+    'Move {name} up': 'Поднять «{name}» выше',
+    'Move {name} down': 'Опустить «{name}» ниже',
+    'Only the host can control the music in this room.': 'В этой комнате музыкой управляет только хозяин.',
+    'The queue is full (maximum {max} tracks).': 'Очередь заполнена (максимум {max} треков).',
+    'This track is not available right now because its owner is away.': 'Этот трек сейчас недоступен: его владельца нет в комнате.',
+    '{title} could not be played and was skipped.': '«{title}» не удалось воспроизвести, трек пропущен.',
+    'The queue is empty. Add your own tracks from "My files" below.': 'Очередь пуста. Добавьте свои треки из раздела «Мои файлы» ниже.',
+    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Каждый трек играет с устройства того, кто его добавил, поэтому этот участник должен оставаться в комнате.'
   }
 };
 

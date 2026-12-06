@@ -421,10 +421,10 @@ function renderParticipants() {
       hostBadge.textContent = t('Host');
       details.append(hostBadge);
     }
-    if (musicIsDj(id)) {
+    if (musicIsPlayer(id)) {
       const djBadge = document.createElement('span');
       djBadge.className = 'participant-dj';
-      djBadge.textContent = 'DJ';
+      djBadge.textContent = '♪';
       details.append(djBadge);
     }
     if (participant.isLocal) {
@@ -1656,7 +1656,7 @@ async function makeOffer(peerId) {
 
 const SERVER_ERROR_KEYS = {
   'room-full': 'This room is full (maximum {max} people).',
-  'dj-taken': '{name} is already the DJ.',
+  'queue-full': 'The queue is full (maximum {max} tracks).',
   'limit-too-small': 'The limit cannot be lower than the current {count} participants.'
 };
 
@@ -1766,10 +1766,18 @@ async function handleSignal(message) {
       showRoomToast(summaryText(message));
     }
     updateMediaSessionMetadata();
-  } else if (message.type === 'music-dj') {
+  } else if (message.type === 'music') {
     musicApplyRoomMusic(message.music);
   } else if (message.type === 'music-state') {
     musicApplyState(message.state);
+  } else if (message.type === 'music-load') {
+    await musicOnLoad(message);
+  } else if (message.type === 'music-stop') {
+    musicOnStop();
+  } else if (message.type === 'music-control') {
+    await musicOnControl(message);
+  } else if (message.type === 'music-notice') {
+    musicOnNotice(message);
   } else if (message.type === 'kicked') {
     const reason = t('The host removed you from this room.');
     await finishCall(false);
@@ -1798,7 +1806,6 @@ async function handleSignal(message) {
   } else if (message.type === 'peer-left') {
     const peerId = message.peerId || message.id;
     if (!peerId) return;
-    musicOnPeerLeft(peerId, message.reason);
     const removePeer = () => {
       peerLeftTimers.delete(peerId);
       musicRemoveRemote(peerId);
@@ -2283,7 +2290,7 @@ function refreshLanguage() {
   updateInviteButtons();
   setupPhoneCallHint();
   void refreshAudioDevices();
-  if (typeof renderMusic === 'function') { renderMusic(); renderDjQueue(); renderDjLibrary(); }
+  if (typeof renderMusic === 'function') { renderMusic(); renderQueue(); renderLibrary(); }
 }
 onLanguageChange(refreshLanguage);
 updateInviteButtons();
