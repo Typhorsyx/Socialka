@@ -55,6 +55,10 @@ In a call, open **Music**. The room has one shared **queue**, visible to everybo
 
 If a track's owner loses the connection, their tracks stay in the queue greyed out and return when they come back (same device, within the room's lifetime); if they leave or are removed, their tracks are removed. The queue is deleted when the room becomes empty. A track that cannot be played (file deleted, unsupported format) is marked unavailable and skipped. iPhone/Safari may need one tap before it can start music that was started remotely: any tap in the Music panel prepares it, otherwise a **Tap to start the music** button appears. Debug shows `music diagnostics` lines; the voice loss/jitter/buffer numbers exclude the music track.
 
+## Chat (stage 9)
+
+In a call, open **Chat** to write to everybody in the room. Messages are plain text (up to 500 characters, Enter sends, Shift+Enter adds a line), links are clickable, and the last 100 messages are kept by the server in memory while the room exists, so people who join or reconnect see the history. There is a short rate limit against spam, and the Chat header shows how many new messages arrived while it was closed.
+
 ## Android app
 
 Android builds require Node.js 20 or newer and Android Studio with an Android SDK. From the project folder, run `npx cap sync android`, then run `cd android; .\gradlew assembleDebug` in PowerShell. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Transfer the APK to the phone, allow installs from that source when Android prompts, then open the APK to install it. The app loads its web client from the configured Render server URL, so web-only updates arrive without rebuilding; native code or permission changes require building and installing a new APK. Render's free service may be asleep, so the first connection can be delayed while it cold-starts.

@@ -251,7 +251,16 @@ const I18N_DICTIONARY = {
     'This track is not available right now because its owner is away.': 'Цей трек зараз недоступний: його власника немає в кімнаті.',
     '{title} could not be played and was skipped.': '«{title}» не вдалося відтворити, трек пропущено.',
     'The queue is empty. Add your own tracks from "My files" below.': 'Черга порожня. Додайте свої треки з розділу «Мої файли» нижче.',
-    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Кожен трек грає з пристрою того, хто його додав, тож цей учасник має лишатися в кімнаті.'
+    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Кожен трек грає з пристрою того, хто його додав, тож цей учасник має лишатися в кімнаті.',
+    'Chat': 'Чат',
+    'Send': 'Надіслати',
+    'Write a message': 'Напишіть повідомлення',
+    'Message': 'Повідомлення',
+    'No messages yet. Messages are kept only while the room exists.': 'Повідомлень ще немає. Вони зберігаються, лише поки існує кімната.',
+    '{n} new': 'нових: {n}',
+    'You are sending messages too fast. Wait a few seconds.': 'Ви надсилаєте повідомлення надто швидко. Зачекайте кілька секунд.',
+    'Message must be text.': 'Повідомлення має бути текстом.',
+    'Join a room before chatting.': 'Увійдіть до кімнати, щоб писати в чат.'
   },
   ru: {
     '+ Queue': '+ В очередь',
@@ -478,7 +487,16 @@ const I18N_DICTIONARY = {
     'This track is not available right now because its owner is away.': 'Этот трек сейчас недоступен: его владельца нет в комнате.',
     '{title} could not be played and was skipped.': '«{title}» не удалось воспроизвести, трек пропущен.',
     'The queue is empty. Add your own tracks from "My files" below.': 'Очередь пуста. Добавьте свои треки из раздела «Мои файлы» ниже.',
-    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Каждый трек играет с устройства того, кто его добавил, поэтому этот участник должен оставаться в комнате.'
+    'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Каждый трек играет с устройства того, кто его добавил, поэтому этот участник должен оставаться в комнате.',
+    'Chat': 'Чат',
+    'Send': 'Отправить',
+    'Write a message': 'Напишите сообщение',
+    'Message': 'Сообщение',
+    'No messages yet. Messages are kept only while the room exists.': 'Сообщений пока нет. Они хранятся, только пока существует комната.',
+    '{n} new': 'новых: {n}',
+    'You are sending messages too fast. Wait a few seconds.': 'Вы отправляете сообщения слишком быстро. Подождите несколько секунд.',
+    'Message must be text.': 'Сообщение должно быть текстом.',
+    'Join a room before chatting.': 'Войдите в комнату, чтобы писать в чат.'
   }
 };
 

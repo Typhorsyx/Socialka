@@ -11,6 +11,10 @@ const PASSWORD_COOLDOWN_MS = 30000;
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
+const CHAT_HISTORY_LIMIT = 100;
+const CHAT_MAX_LENGTH = 500;
+const CHAT_RATE_WINDOW_MS = 10000;
+const CHAT_RATE_MAX = 6;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
@@ -334,6 +338,7 @@ function createRoomRecord(code, options, hostId) {
     defaultMode: options.defaultMode,
     hostId,
     music: newMusic(),
+    chat: [],
     members: new Map()
   };
 }
@@ -348,7 +353,8 @@ function joinMessage(room, member, peers, resumed, created = false) {
     firstPeerId: room.members.keys().next().value || member.peerId,
     resumed,
     settings: publicRoomSettings(room),
-    music: publicMusic(room)
+    music: publicMusic(room),
+    chat: room.chat
   };
 }
 
@@ -586,6 +592,25 @@ function handleKick(socket, message) {
   console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
 }
 
+// Stage 9: room chat. Text only, kept in memory (last messages) while the room is alive.
+function handleChat(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before chatting.' });
+  const { room, member } = context;
+  if (typeof message.text !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Message must be text.' });
+  const text = Array.from(message.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
+  if (!text) return;
+  const now = Date.now();
+  socket.chatTimes = (socket.chatTimes || []).filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (socket.chatTimes.length >= CHAT_RATE_MAX) return send(socket, { type: 'error', code: 'chat-rate', message: 'You are sending messages too fast. Wait a few seconds.' });
+  socket.chatTimes.push(now);
+  const entry = { id: randomUUID(), from: member.peerId, name: member.name, text, at: now };
+  room.chat.push(entry);
+  if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
+  const out = { type: 'chat', message: entry };
+  for (const peer of onlineMembers(room)) send(peer.socket, out);
+}
+
 function handleMusicAdd(socket, message) {
   const context = socketMember(socket);
   if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
@@ -777,6 +802,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'join') return handleJoinRoom(socket, message);
     if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
     if (message.type === 'kick') return handleKick(socket, message);
+    if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
     if (message.type === 'music-cmd') return handleMusicCmd(socket, message);
     if (message.type === 'music-control-mode') return handleMusicControlMode(socket, message);

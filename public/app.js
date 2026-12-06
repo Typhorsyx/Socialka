@@ -1731,6 +1731,7 @@ async function handleSignal(message) {
     }
     renderParticipants();
     musicApplyRoomMusic(message.music);
+    chatApplyHistory(message.chat);
     if (hadConnectedAudio) audioLost = false;
     if (!audioLost) rejoinButton.hidden = true;
     updateAudioStatus();
@@ -1766,6 +1767,8 @@ async function handleSignal(message) {
       showRoomToast(summaryText(message));
     }
     updateMediaSessionMetadata();
+  } else if (message.type === 'chat') {
+    chatReceive(message);
   } else if (message.type === 'music') {
     musicApplyRoomMusic(message.music);
   } else if (message.type === 'music-state') {
@@ -1996,6 +1999,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
     }
   }
   musicResetForCall();
+  if (typeof chatReset === 'function') chatReset();
   closePeerConnections();
   for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
   clearInterval(speakingTimer);
@@ -2291,6 +2295,7 @@ function refreshLanguage() {
   setupPhoneCallHint();
   void refreshAudioDevices();
   if (typeof renderMusic === 'function') { renderMusic(); renderQueue(); renderLibrary(); }
+  if (typeof chatRender === 'function') chatRender();
 }
 onLanguageChange(refreshLanguage);
 updateInviteButtons();

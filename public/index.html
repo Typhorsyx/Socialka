@@ -16,6 +16,7 @@
   <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/music.js" defer></script>
+  <script src="/chat.js" defer></script>
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -118,6 +119,16 @@
           <p id="music-library-info" class="music-hint"></p>
           <div id="music-library" class="music-list"></div>
           <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+      <details id="chat-panel" class="music-panel chat-panel">
+        <summary><span class="music-summary-title" data-i18n>Chat</span><span id="chat-summary-status" class="music-summary-status"></span></summary>
+        <div class="music-body">
+          <div id="chat-list" class="chat-list" aria-live="polite"></div>
+          <div class="chat-compose">
+            <textarea id="chat-input" class="chat-input" rows="1" placeholder="Write a message" aria-label="Message" data-i18n-attr="placeholder,aria-label"></textarea>
+            <button id="chat-send" class="small-action chat-send" type="button" data-i18n>Send</button>
+          </div>
         </div>
       </details>
       <p id="mode-error" class="mode-error" role="status" aria-live="polite"></p>
