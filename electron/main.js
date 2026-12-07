@@ -1,6 +1,7 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, globalShortcut, session, shell, ipcMain, desktopCapturer } = require('electron');
+const fs = require('fs');
 const path = require('path');
 
 // Клиент грузится с сервера, поэтому обновления клиента приходят без пересборки .exe.
@@ -13,7 +14,88 @@ const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitiz
 // Музыку, запущенную удалённо (без клика на этом устройстве), нужно играть без жеста пользователя.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
+const ICON_PATH = path.join(__dirname, 'tray.ico');
+const MUTE_HOTKEY = 'CommandOrControl+Shift+M';
+const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch: false, trayHintShown: false };
+
+const TEXTS = {
+  uk: { open: 'Відкрити Socialka', mute: 'Вимкнути мікрофон', unmute: 'Увімкнути мікрофон', closeToTray: 'Закриття вікна згортає в трей', startMinimized: 'Запускати згорнутим у трей', autoLaunch: 'Запускати разом з Windows', quit: 'Вийти', micOff: 'Мікрофон вимкнено', micOn: 'Мікрофон увімкнено', hint: 'Socialka працює в треї. Вийти можна через меню іконки.' },
+  ru: { open: 'Открыть Socialka', mute: 'Выключить микрофон', unmute: 'Включить микрофон', closeToTray: 'Закрытие окна сворачивает в трей', startMinimized: 'Запускать свёрнутым в трей', autoLaunch: 'Запускать вместе с Windows', quit: 'Выйти', micOff: 'Микрофон выключен', micOn: 'Микрофон включён', hint: 'Socialka работает в трее. Выйти можно через меню значка.' },
+  en: { open: 'Open Socialka', mute: 'Mute microphone', unmute: 'Unmute microphone', closeToTray: 'Closing the window minimizes to tray', startMinimized: 'Start minimized to tray', autoLaunch: 'Start with Windows', quit: 'Quit', micOff: 'Microphone muted', micOn: 'Microphone on', hint: 'Socialka keeps running in the tray. Quit from the tray icon menu.' },
+};
+
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let settings = { ...DEFAULT_SETTINGS };
+let callState = { inCall: false, muted: false };
+let lastHotkeyAt = 0;
+
+function text() {
+  const lang = String(app.getLocale() || 'en').slice(0, 2).toLowerCase();
+  return TEXTS[lang] || TEXTS.en;
+}
+
+function settingsPath() { return path.join(app.getPath('userData'), 'desktop-settings.json'); }
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    for (const key of Object.keys(DEFAULT_SETTINGS)) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
+  } catch (error) { /* первого файла может не быть */ }
+}
+
+function saveSettings() {
+  try { fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2)); } catch (error) { console.warn(`settings not saved: ${error.message}`); }
+}
+
+function applyAutoLaunch() {
+  if (process.platform !== 'win32' || !app.isPackaged) return; // в режиме разработки не трогаем автозапуск
+  try { app.setLoginItemSettings({ openAtLogin: settings.autoLaunch, args: ['--minimized'] }); } catch (error) { console.warn(`autolaunch failed: ${error.message}`); }
+}
+
+function showWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function toggleMute() {
+  if (!callState.inCall || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('socialka:toggle-mute');
+}
+
+function buildTrayMenu() {
+  const tx = text();
+  return Menu.buildFromTemplate([
+    { label: tx.open, click: showWindow },
+    { label: callState.muted ? tx.unmute : tx.mute, enabled: callState.inCall, accelerator: MUTE_HOTKEY, registerAccelerator: false, click: toggleMute },
+    { type: 'separator' },
+    { label: tx.closeToTray, type: 'checkbox', checked: settings.closeToTray, click: (item) => { settings.closeToTray = item.checked; saveSettings(); } },
+    { label: tx.startMinimized, type: 'checkbox', checked: settings.startMinimized, click: (item) => { settings.startMinimized = item.checked; saveSettings(); } },
+    { label: tx.autoLaunch, type: 'checkbox', checked: settings.autoLaunch, enabled: app.isPackaged, click: (item) => { settings.autoLaunch = item.checked; saveSettings(); applyAutoLaunch(); } },
+    { type: 'separator' },
+    { label: tx.quit, click: () => { isQuitting = true; app.quit(); } },
+  ]);
+}
+
+function refreshTray() {
+  if (!tray) return;
+  tray.setContextMenu(buildTrayMenu());
+  tray.setToolTip(callState.inCall && callState.muted ? `Socialka — ${text().micOff}` : 'Socialka');
+}
+
+function setupTray() {
+  tray = new Tray(ICON_PATH);
+  tray.on('click', showWindow);
+  refreshTray();
+}
+
+function setupHotkey() {
+  const ok = globalShortcut.register(MUTE_HOTKEY, () => { lastHotkeyAt = Date.now(); toggleMute(); });
+  if (!ok) console.warn(`hotkey ${MUTE_HOTKEY} is already used by another program`);
+}
 
 function isAppUrl(url) {
   try { return new URL(url).origin === APP_ORIGIN; } catch (error) { return false; }
@@ -66,6 +148,7 @@ function createWindow() {
     show: false,
     title: 'Socialka',
     backgroundColor: '#17143a',
+    icon: ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -76,7 +159,20 @@ function createWindow() {
     },
   });
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  const startHidden = process.argv.includes('--minimized') || settings.startMinimized;
+  mainWindow.once('ready-to-show', () => { if (!startHidden) mainWindow.show(); });
+
+  // Закрытие окна сворачивает в трей (звонок продолжается); полностью выйти можно через меню значка.
+  mainWindow.on('close', (event) => {
+    if (isQuitting || !settings.closeToTray) return;
+    event.preventDefault();
+    mainWindow.hide();
+    if (!settings.trayHintShown && Notification.isSupported()) {
+      settings.trayHintShown = true;
+      saveSettings();
+      new Notification({ title: 'Socialka', body: text().hint, silent: true }).show();
+    }
+  });
 
   const wc = mainWindow.webContents;
 
@@ -120,23 +216,36 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  app.on('second-instance', () => showWindow());
 
   ipcMain.on('socialka:retry', () => loadApp());
+  // Клиент сообщает, идёт ли звонок и выключен ли микрофон (для меню трея и уведомления от горячей клавиши).
+  ipcMain.on('socialka:state', (event, state) => {
+    if (!isAppUrl(event.senderFrame?.url || '') || !state || typeof state !== 'object') return;
+    const next = { inCall: state.inCall === true, muted: state.muted === true };
+    const mutedChanged = next.inCall && callState.inCall && next.muted !== callState.muted;
+    callState = next;
+    refreshTray();
+    if (mutedChanged && Date.now() - lastHotkeyAt < 1500 && Notification.isSupported()) {
+      new Notification({ title: 'Socialka', body: next.muted ? text().micOff : text().micOn, silent: true }).show();
+    }
+  });
   ipcMain.handle('socialka:get-info', () => ({ version: app.getVersion(), electron: process.versions.electron, url: APP_URL }));
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    if (process.platform === 'win32') app.setAppUserModelId('com.typhorsyx.socialka');
+    loadSettings();
+    applyAutoLaunch();
+    setupTray();
+    setupHotkey();
     setupPermissions();
     setupSystemAudioCapture();
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 
-  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', () => { isQuitting = true; });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('window-all-closed', () => { if (isQuitting || !settings.closeToTray) app.quit(); });
 }

@@ -226,6 +226,18 @@ function isDesktopApp() {
   return Boolean(window.socialkaDesktop && window.socialkaDesktop.isDesktop);
 }
 
+// Desktop wrapper: tell it whether a call is on and whether the microphone is muted (tray menu, hotkey notice).
+let desktopLastState = '';
+function desktopReportState() {
+  if (!isDesktopApp() || !window.socialkaDesktop.setState) return;
+  const inCall = Boolean(localStream);
+  const muted = inCall && localStream.getAudioTracks().some((track) => !track.enabled);
+  const key = `${inCall}:${muted}`;
+  if (key === desktopLastState) return;
+  desktopLastState = key;
+  window.socialkaDesktop.setState({ inCall, muted });
+}
+
 function isNativeApp() {
   return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 }
@@ -624,6 +636,7 @@ function updateLocalParticipant() {
   const [id, participant] = entry;
   participant.name = localDisplayName || participant.name;
   participant.muted = Boolean(localStream?.getAudioTracks().some((track) => !track.enabled));
+  desktopReportState();
   if (participant.muted) participant.speaking = false;
   renderParticipants();
   if (participant.muted) updateParticipantCountAndSpeaking(id, false);
@@ -2027,6 +2040,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
   muteButton.setAttribute('aria-pressed', 'false');
   muteButton.textContent = t('Mute');
+  desktopReportState();
   rejoinButton.hidden = true;
   rejoinButton.disabled = false;
   debugPanel.hidden = true;
@@ -2332,6 +2346,7 @@ document.addEventListener('resume', () => {
 });
 logPc(`native app ${isNativeApp() ? 'yes' : 'no'}`);
 logPc(`desktop app ${isDesktopApp() ? 'yes' : 'no'}`);
+if (isDesktopApp() && window.socialkaDesktop.onToggleMute) window.socialkaDesktop.onToggleMute(() => toggleMicrophoneMute());
 if (isNativeApp()) {
   const plugin = nativeCallService();
   if (plugin?.addListener) {
