@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, session, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
 
 // Клиент грузится с сервера, поэтому обновления клиента приходят без пересборки .exe.
@@ -8,7 +8,7 @@ const path = require('path');
 const APP_URL = process.env.SOCIALKA_URL || 'https://socialka.onrender.com';
 const APP_ORIGIN = new URL(APP_URL).origin;
 const OFFLINE_PAGE = path.join(__dirname, 'offline.html');
-const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitized-write', 'fullscreen', 'notifications']);
+const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitized-write', 'fullscreen', 'notifications', 'display-capture']);
 
 // Музыку, запущенную удалённо (без клика на этом устройстве), нужно играть без жеста пользователя.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -37,6 +37,23 @@ function setupPermissions() {
   });
   ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     return ALLOWED_PERMISSIONS.has(permission) && isAppUrl(requestingOrigin || originOf(details, webContents));
+  });
+}
+
+// Захват звука ПК (этап E3): клиент вызывает getDisplayMedia({ video, audio }), а мы без диалога
+// отдаём экран (видео почти не используется) и системный звук Windows (loopback).
+// restrictOwnAudio из клиента (Electron 43.4+) исключает из захвата звук самого приложения, то есть голоса звонка.
+function setupSystemAudioCapture() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      if (process.platform !== 'win32' || !request.audioRequested || !isAppUrl(request.securityOrigin || '')) { callback(null); return; }
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      if (!sources.length) { callback(null); return; }
+      callback({ video: sources[0], audio: 'loopback' });
+    } catch (error) {
+      console.warn(`display media request failed: ${error?.message || error}`);
+      try { callback(null); } catch (ignored) { /* уже отвечено */ }
+    }
   });
 }
 
@@ -116,6 +133,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     setupPermissions();
+    setupSystemAudioCapture();
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });

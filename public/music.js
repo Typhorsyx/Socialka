@@ -42,6 +42,9 @@ const musicSendLevelInput = musicById('music-send-level');
 const musicQueueList = musicById('music-queue');
 const musicClearQueueButton = musicById('music-clear-queue');
 const musicAddButton = musicById('music-add-button');
+const musicPcSection = musicById('music-pc-section');
+const musicPcButton = musicById('music-pc-button');
+const musicPcHint = musicById('music-pc-hint');
 const musicFileInput = musicById('music-file-input');
 const musicLibraryInfo = musicById('music-library-info');
 const musicLibraryList = musicById('music-library');
@@ -360,6 +363,8 @@ const playerState = {
   loadToken: 0,
   broadcastTimer: null,
   seeking: false,
+  kind: 'file',       // 'file' (a track from this device's library) or 'pc' (live computer sound)
+  pc: null,           // captured computer/tab sound: { stream, track, source, connected, pendingUntil }
   needsTap: false,    // the browser blocked playback without a tap
   primed: false,
   priming: false
@@ -426,6 +431,155 @@ function musicOnTransceiversReady(connection) {
   if (playerState.active && playerState.graph) playerSetSenderTrack(connection, playerState.graph.track);
 }
 
+// ---------- computer sound (kind 'pc'): Electron loopback on Windows, or "share tab audio" in Chrome/Edge ----------
+
+function pcSupported() {
+  if (typeof isNativeApp === 'function' && isNativeApp()) return false;
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return false;
+  return Boolean(navigator.mediaDevices?.getDisplayMedia);
+}
+
+function pcInDesktopApp() { return typeof isDesktopApp === 'function' && isDesktopApp(); }
+
+function pcConnect(graph = playerState.graph) {
+  const pc = playerState.pc;
+  if (!pc || !graph || pc.track.readyState !== 'live') return;
+  if (pc.connected && pc.source && pc.source.context === graph.ctx) return;
+  pcDisconnect();
+  try {
+    pc.source = graph.ctx.createMediaStreamSource(new MediaStream([pc.track]));
+    // Only to the send path: the person already hears this sound from their own computer.
+    pc.source.connect(graph.sendGain);
+    pc.connected = true;
+  } catch (error) {
+    pc.source = null;
+    pc.connected = false;
+    logPc(`music pc connect failed error=${error?.message || 'unknown error'}`);
+  }
+}
+
+function pcDisconnect() {
+  const pc = playerState.pc;
+  if (!pc) return;
+  if (pc.source) { try { pc.source.disconnect(); } catch { /* Already disconnected. */ } }
+  pc.source = null;
+  pc.connected = false;
+}
+
+function pcRelease() {
+  const pc = playerState.pc;
+  if (!pc) return;
+  pcDisconnect();
+  playerState.pc = null;
+  for (const track of pc.stream.getTracks()) {
+    track.onended = null;
+    try { track.stop(); } catch { /* Already stopped. */ }
+  }
+}
+
+// The capture can end by itself (the browser's "Stop sharing" button): drop the queue entries that depended on it.
+function pcOnEnded() {
+  if (!playerState.pc) return;
+  logPc('music pc capture ended');
+  pcRelease();
+  if (playerState.kind === 'pc') { playerState.itemId = ''; playerState.kind = 'file'; }
+  for (const item of music.queue) {
+    if (item.kind === 'pc' && item.ownerId && item.ownerId === localPeerId) musicSendQuiet({ type: 'music-cmd', action: 'remove', itemId: item.id });
+  }
+  musicSetStatus(t('Computer sound sharing stopped.'), true);
+  renderMusic();
+}
+
+function pcVersionWarning() {
+  if (!pcInDesktopApp() || !window.socialkaDesktop.getInfo) return;
+  window.socialkaDesktop.getInfo().then((info) => {
+    const [major, minor] = String(info?.electron || '').split('.').map(Number);
+    logPc(`desktop electron=${info?.electron || '?'}`);
+    if (major < 43 || (major === 43 && minor < 4)) {
+      musicSetStatus(t('This app uses Electron {v}. Older than 43.4 cannot exclude the call from the shared sound, so others may hear their own voices back. Update Electron.', { v: info.electron }), true);
+    }
+  }).catch(() => {});
+}
+
+async function pcCapture() {
+  if (playerState.pc && playerState.pc.track.readyState === 'live') return playerState.pc;
+  if (playerState.pc) pcRelease();
+  const devices = navigator.mediaDevices;
+  let stream;
+  const wanted = { video: { frameRate: { max: 1 }, width: { max: 320 }, height: { max: 240 } }, audio: { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
+  try {
+    stream = await devices.getDisplayMedia(wanted);
+  } catch (error) {
+    if (error?.name === 'NotAllowedError' || error?.name === 'AbortError') return null;
+    if (error?.name !== 'TypeError' && error?.name !== 'OverconstrainedError') throw error;
+    try { stream = await devices.getDisplayMedia({ video: true, audio: true }); } catch (second) {
+      if (second?.name === 'NotAllowedError' || second?.name === 'AbortError') return null;
+      throw second;
+    }
+  }
+  const track = stream.getAudioTracks()[0];
+  if (!track) {
+    for (const each of stream.getTracks()) each.stop();
+    throw new Error(t('No sound was shared. Pick a tab and tick “Share tab audio”.'));
+  }
+  try { track.contentHint = 'music'; } catch { /* contentHint is optional. */ }
+  const pc = { stream, track, source: null, connected: false, pendingUntil: 0 };
+  track.onended = pcOnEnded;
+  playerState.pc = pc;
+  logPc(`music pc capture started label=${JSON.stringify(track.label || '')}`);
+  return pc;
+}
+
+async function musicAddPcSound() {
+  if (!roomCode) return;
+  if (music.queue.some((item) => item.kind === 'pc' && item.ownerId === localPeerId)) {
+    musicSetStatus(t('Your computer sound is already in the queue.'), true);
+    return;
+  }
+  if (pcInDesktopApp() && window.socialkaDesktop.platform !== 'win32') {
+    musicSetStatus(t('Computer sound capture works only in the Windows app.'), true);
+    return;
+  }
+  musicPcButton.disabled = true;
+  try {
+    await resumeSharedAudioContext();
+    const pc = await pcCapture();
+    if (!pc) { musicSetStatus(t('Sharing was cancelled.')); return; }
+    pc.pendingUntil = Date.now() + 8000;
+    musicSendQuiet({ type: 'music-add', kind: 'pc', title: t('Computer sound'), duration: 0, playNow: musicCanControl() && !music.currentId });
+    pcVersionWarning();
+  } catch (error) {
+    musicSetStatus(error?.message || t('Could not capture the computer sound.'), true);
+    logPc(`music pc capture failed error=${error?.name || ''} ${error?.message || ''}`);
+  } finally {
+    musicPcButton.disabled = false;
+  }
+}
+
+// The server asked this device to play its computer sound (music-load with kind 'pc').
+function musicLoadPc(message, graph) {
+  const itemId = message.itemId;
+  const pc = playerState.pc;
+  if (!pc || pc.track.readyState !== 'live') {
+    musicSetStatus(t('Computer sound is not being shared on this device.'), true);
+    musicSendQuiet({ type: 'music-error', itemId });
+    return;
+  }
+  const el = graph.el;
+  playerState.loadToken += 1;
+  try { el.pause(); } catch { /* Element may be gone. */ }
+  el.removeAttribute('src');
+  try { el.load(); } catch { /* Best effort cleanup. */ }
+  if (graph.objectUrl) { URL.revokeObjectURL(graph.objectUrl); graph.objectUrl = ''; }
+  playerState.itemId = itemId;
+  playerState.kind = 'pc';
+  playerState.needsTap = false;
+  if (!message.resume) { if (message.autoplay === true) pcConnect(graph); else pcDisconnect(); }
+  logPc(`music pc loaded item=${itemId.slice(0, 8)} autoplay=${message.autoplay === true}`);
+  renderMusic();
+  playerBroadcastNow();
+}
+
 function playerBindElement(el) {
   const changed = () => { if (!playerState.itemId) return; renderMusic(); playerScheduleBroadcast(); };
   el.addEventListener('play', changed);
@@ -467,6 +621,7 @@ function playerPrime() {
 }
 
 function playerBuildState() {
+  if (playerState.kind === 'pc') return { itemId: playerState.itemId, playing: Boolean(playerState.pc?.connected), position: 0, duration: 0 };
   const el = playerState.graph?.el;
   return {
     itemId: playerState.itemId,
@@ -520,6 +675,9 @@ async function musicOnLoad(message) {
     musicSendQuiet({ type: 'music-error', itemId });
     return;
   }
+  if (message.kind === 'pc') { musicLoadPc(message, graph); return; }
+  pcDisconnect();
+  playerState.kind = 'file';
   const el = graph.el;
   // Same track already loaded (the signaling connection was only restored): keep playing, just report.
   if (message.resume && playerState.itemId === itemId && el.getAttribute('src')) {
@@ -561,6 +719,8 @@ function playerStop() {
   playerState.needsTap = false;
   playerState.seeking = false;
   playerAttachAll(null);
+  pcDisconnect();
+  playerState.kind = 'file';
   const graph = playerState.graph;
   if (graph) {
     try { graph.el.pause(); } catch { /* Element may be gone. */ }
@@ -582,6 +742,13 @@ function musicOnStop() {
 async function musicOnControl(message) {
   const el = playerState.graph?.el;
   if (!playerState.active || !el || !playerState.itemId) return;
+  if (playerState.kind === 'pc') {
+    if (message.op === 'pause') pcDisconnect();
+    else if (message.op === 'resume') { await resumeSharedAudioContext(); pcConnect(); }
+    playerBroadcastNow();
+    renderMusic();
+    return;
+  }
   if (message.op === 'pause') el.pause();
   else if (message.op === 'resume') {
     if (el.ended) el.currentTime = 0;
@@ -683,6 +850,8 @@ function musicApplyRoomMusic(info) {
   music.receivedAt = performance.now();
   // The server moved the music to somebody else (or cleared it): let go of our copy.
   if (playerState.active && (!music.currentId || music.playerId !== localPeerId)) playerStop();
+  // Computer sound is only captured while one of my entries for it is in the queue.
+  if (playerState.pc && Date.now() > playerState.pc.pendingUntil && !music.queue.some((item) => item.kind === 'pc' && item.ownerId === localPeerId)) pcRelease();
   renderMusic();
   renderQueue();
   if (wasPlayerBadge !== music.playerId + String(music.playing)) renderParticipants();
@@ -702,6 +871,7 @@ function musicApplyState(state) {
 
 function musicResetForCall() {
   playerStop();
+  pcRelease();
   playerDestroyGraph();
   playerState.primed = false;
   playerState.priming = false;
@@ -725,6 +895,10 @@ function musicCurrentState() {
   let position = music.position || 0;
   let duration = music.duration || item.duration || 0;
   const el = playerState.graph?.el;
+  if (item.kind === 'pc') {
+    if (isLocalPlayer() && playerState.itemId === item.id) playing = Boolean(playerState.pc?.connected);
+    return { item, playing, position: 0, duration: 0, live: true };
+  }
   if (isLocalPlayer() && el && playerState.itemId === item.id) {
     // The playing device knows its own position best.
     playing = !el.paused && !el.ended;
@@ -742,6 +916,12 @@ function renderMusicProgress() {
   const state = musicCurrentState();
   const duration = state?.duration || 0;
   const position = state?.position || 0;
+  if (state?.live) {
+    musicProgressFill.style.width = state.playing ? '100%' : '0%';
+    musicTime.textContent = t('Live');
+    if (!playerState.seeking) { musicSeek.max = '0'; musicSeek.value = '0'; }
+    return;
+  }
   musicProgressFill.style.width = duration > 0 ? `${Math.min(100, position / duration * 100)}%` : '0%';
   musicTime.textContent = `${musicFormatTime(position)} / ${duration > 0 ? musicFormatTime(duration) : '--:--'}`;
   if (!playerState.seeking) {
@@ -764,6 +944,14 @@ function renderMusic() {
   musicControlMode.value = music.controlMode;
   musicControls.hidden = !controller;
   musicTapStart.hidden = !(playerState.needsTap && playerState.active);
+
+  if (musicPcSection) {
+    musicPcSection.hidden = !pcSupported();
+    musicPcHint.hidden = musicPcSection.hidden;
+    musicPcHint.textContent = pcInDesktopApp()
+      ? t('Plays everything this computer plays, except the call itself. Everyone hears it through the music track.')
+      : t('Pick a tab and tick “Share tab audio” (Chrome or Edge on a computer). Everyone hears it through the music track.');
+  }
 
   musicNow.hidden = !item;
   if (item) {
@@ -818,7 +1006,8 @@ function renderQueue() {
     name.textContent = `${position + 1}. ${entry.title}`;
     const detail = document.createElement('small');
     const bits = [t('from {name}', { name: entry.ownerName || t('Someone') })];
-    if (entry.duration > 0) bits.push(musicFormatTime(entry.duration));
+    if (entry.kind === 'pc') bits.push(t('Live'));
+    else if (entry.duration > 0) bits.push(musicFormatTime(entry.duration));
     if (!entry.available) bits.push(t('Not available right now'));
     detail.textContent = bits.join(' · ');
     info.append(name, detail);
@@ -900,6 +1089,7 @@ if (musicPanel) {
   });
   musicClearQueueButton.addEventListener('click', () => musicCommand('clear'));
   musicAddButton.addEventListener('click', () => musicFileInput.click());
+  if (musicPcButton) musicPcButton.addEventListener('click', () => { void musicAddPcSound(); });
   musicFileInput.addEventListener('change', () => { void playerAddFiles(musicFileInput.files); });
   // Listeners see the position move between updates; the playing device reports its state regularly.
   setInterval(renderMusicProgress, 500);

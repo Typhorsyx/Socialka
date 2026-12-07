@@ -55,6 +55,10 @@ In a call, open **Music**. The room has one shared **queue**, visible to everybo
 
 If a track's owner loses the connection, their tracks stay in the queue greyed out and return when they come back (same device, within the room's lifetime); if they leave or are removed, their tracks are removed. The queue is deleted when the room becomes empty. A track that cannot be played (file deleted, unsupported format) is marked unavailable and skipped. iPhone/Safari may need one tap before it can start music that was started remotely: any tap in the Music panel prepares it, otherwise a **Tap to start the music** button appears. Debug shows `music diagnostics` lines; the voice loss/jitter/buffer numbers exclude the music track.
 
+## Computer sound as music (stage E3)
+
+In the Windows app (Electron) the Music panel has **Add computer sound**: everything the PC plays (a browser, Ableton through a virtual cable, a game) goes to the room through the same music track, as a live queue entry owned by that person. It has no duration and no seeking; Play/Pause mutes or unmutes it, and removing the entry (or the capture ending) stops the sharing. Only one computer-sound entry per person. The call itself is excluded from the capture with `restrictOwnAudio`, which needs Electron 43.4 or newer (an older one warns in the Music panel, and other people would hear their own voices back). Windows only. In Chrome or Edge on a computer the same button asks for a tab: pick it and tick "Share tab audio".
+
 ## Chat (stage 9)
 
 In a call, tap the chat button in the bottom bar (next to Mute): the chat opens as a bottom sheet so the call stays visible above it, and while it is closed a badge counts new messages and a short banner shows the newest one. Write to everybody in the room. Messages are plain text (up to 500 characters, Enter sends, Shift+Enter adds a line), links are clickable, and the last 100 messages are kept by the server in memory while the room exists, so people who join or reconnect see the history. There is a short rate limit against spam.

@@ -123,6 +123,7 @@ function publicMusic(room) {
       return {
         id: item.id,
         trackId: item.trackId,
+        kind: item.kind,
         title: item.title,
         duration: item.duration,
         ownerId: owner ? owner.peerId : null,
@@ -165,7 +166,7 @@ function musicStartItem(room, item, autoplay) {
   music.position = 0;
   music.duration = item.duration || 0;
   music.updatedAt = Date.now();
-  if (isOnline(owner)) send(owner.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, autoplay, position: 0 });
+  if (isOnline(owner)) send(owner.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, kind: item.kind, autoplay, position: 0 });
 }
 
 function musicFindNext(room, fromIndex) {
@@ -230,7 +231,7 @@ function musicOnMemberGone(room, member, reason) {
 function musicResyncPlayer(room, member) {
   const item = musicCurrentItem(room);
   if (!item || item.failed || item.ownerKey !== member.clientId || !isOnline(member)) return;
-  send(member.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, autoplay: false, position: musicPosition(room), resume: true });
+  send(member.socket, { type: 'music-load', itemId: item.id, trackId: item.trackId, kind: item.kind, autoplay: false, position: musicPosition(room), resume: true });
 }
 
 app.get('/sw.js', (_req, res) => {
@@ -616,16 +617,20 @@ function handleMusicAdd(socket, message) {
   if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
   const { room, member } = context;
   const music = room.music;
-  const trackId = typeof message.trackId === 'string' ? message.trackId.trim() : '';
+  // kind 'pc' is live sound captured on the owner's computer (no file, no duration, no seeking).
+  const kind = message.kind === 'pc' ? 'pc' : 'file';
+  const trackId = kind === 'pc' ? 'pc-audio' : (typeof message.trackId === 'string' ? message.trackId.trim() : '');
   if (!trackId || trackId.length > 80) return musicError(socket, 'invalid-input', 'Unknown track.');
   if (music.queue.length >= MUSIC_MAX_QUEUE) return musicError(socket, 'queue-full', `The queue is full (maximum ${MUSIC_MAX_QUEUE} tracks).`, { max: MUSIC_MAX_QUEUE });
+  if (kind === 'pc' && music.queue.some((entry) => entry.kind === 'pc' && entry.ownerKey === member.clientId)) return musicError(socket, 'invalid-input', 'Your computer sound is already in the queue.');
   const item = {
     id: randomUUID(),
     ownerKey: member.clientId,
     ownerName: member.name,
     trackId,
-    title: cleanMusicText(message.title, 120) || 'Track',
-    duration: clampNumber(message.duration, 0, MUSIC_MAX_SECONDS),
+    kind,
+    title: cleanMusicText(message.title, 120) || (kind === 'pc' ? 'Computer sound' : 'Track'),
+    duration: kind === 'pc' ? 0 : clampNumber(message.duration, 0, MUSIC_MAX_SECONDS),
     failed: false
   };
   music.queue.push(item);
@@ -696,7 +701,7 @@ function handleMusicCmd(socket, message) {
       }
     }
   } else if (action === 'seek') {
-    if (!current || !isOnline(player)) return;
+    if (!current || !isOnline(player) || current.kind === 'pc') return;
     const position = clampNumber(message.position, 0, music.duration > 0 ? music.duration : MUSIC_MAX_SECONDS);
     music.position = position;
     music.updatedAt = Date.now();
