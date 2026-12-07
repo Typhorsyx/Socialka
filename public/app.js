@@ -222,6 +222,10 @@ const peerRecoveryTimers = new Map();
 const peerLeftTimers = new Map();
 const iceRestartAttempts = new Set();
 
+function isDesktopApp() {
+  return Boolean(window.socialkaDesktop && window.socialkaDesktop.isDesktop);
+}
+
 function isNativeApp() {
   return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 }
@@ -2327,6 +2331,7 @@ document.addEventListener('resume', () => {
   handlePageResume('resume');
 });
 logPc(`native app ${isNativeApp() ? 'yes' : 'no'}`);
+logPc(`desktop app ${isDesktopApp() ? 'yes' : 'no'}`);
 if (isNativeApp()) {
   const plugin = nativeCallService();
   if (plugin?.addListener) {

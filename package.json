@@ -5,7 +5,8 @@
   "description": "A simple room-based voice call app",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "electron": "electron electron/main.js"
   },
   "engines": {
     "node": ">=18"
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@capacitor/android": "^9.1.0",
     "@capacitor/cli": "^9.1.0",
-    "@capacitor/core": "^9.1.0"
+    "@capacitor/core": "^9.1.0",
+    "electron": "^45.6.1"
   }
 }
