@@ -4,7 +4,7 @@ const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = requ
 const express = require('express');
 const WebSocket = require('ws');
 
-const MAX_ROOM_SIZE = 4;
+const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
 const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_COOLDOWN_MS = 30000;
@@ -377,7 +377,7 @@ function handleCreateRoom(socket, message) {
   if (memberError) return send(socket, { type: 'error', code: 'invalid-input', message: memberError });
   if (message.name !== undefined && typeof message.name !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Room name must be text.' });
   if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) {
-    return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be 2, 3 or 4.' });
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be between 2 and 8.' });
   }
   if (typeof message.defaultMode !== 'string' || !['voice', 'highQuality'].includes(message.defaultMode)) {
     return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose Voice or High quality as the default audio mode.' });
@@ -539,7 +539,7 @@ function handleRoomSettings(socket, message) {
     next.name = sanitizeRoomName(message.name, room.code);
   }
   if (Object.hasOwn(message, 'maxParticipants')) {
-    if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be 2, 3 or 4.' });
+    if (!Number.isInteger(message.maxParticipants) || message.maxParticipants < 2 || message.maxParticipants > MAX_ROOM_SIZE) return send(socket, { type: 'error', code: 'invalid-input', message: 'Participant limit must be between 2 and 8.' });
     if (message.maxParticipants < room.members.size) return send(socket, { type: 'error', code: 'limit-too-small', message: `The limit cannot be lower than the current ${room.members.size} participants.`, params: { count: room.members.size } });
     next.maxParticipants = message.maxParticipants;
   }

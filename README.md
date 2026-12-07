@@ -73,8 +73,8 @@ In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and
 
 ## Notes
 
-- Create a room to get a short shareable code and optional invite link, or join an existing room by code. Rooms support two to four participants; the creator is host and can edit the room name, limit, default audio mode, password and lock state, or remove participants. If the host leaves, the role passes to the longest-present remaining participant. Room settings and salted password hashes live in server memory and are removed when the room becomes empty.
-- Rooms support up to four participants with a full-mesh audio connection; each participant has a separate connection, remote audio output, and local volume control.
+- Create a room to get a short shareable code and optional invite link, or join an existing room by code. Rooms support two to eight participants (new rooms default to six); the creator is host and can edit the room name, limit, default audio mode, password and lock state, or remove participants. If the host leaves, the role passes to the longest-present remaining participant. Room settings and salted password hashes live in server memory and are removed when the room becomes empty.
+- Rooms support up to eight participants with a full-mesh audio connection (upload grows with every extra person, so large rooms are best in Voice mode); each participant has a separate connection, remote audio output, and local volume control.
 - The client reconnects its signaling WebSocket and rejoins its room after a dropped connection.
 - The client uses Google's public STUN server. A TURN server may be needed for some networks; the ICE configuration is marked in `public/app.js`.
 - Comments in `public/app.js` mark where future Opus refinements and chat signaling can be added.
