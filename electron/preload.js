@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   platform: process.platform,
   getInfo: () => ipcRenderer.invoke('socialka:get-info'),
   retry: () => ipcRenderer.send('socialka:retry'),
+  onWakeStatus: (callback) => { ipcRenderer.on('socialka:wake-status', (event, status) => callback(status)); },
   setState: (state) => ipcRenderer.send('socialka:state', { inCall: state?.inCall === true, muted: state?.muted === true }),
   onToggleMute: (callback) => { ipcRenderer.on('socialka:toggle-mute', () => callback()); },
 });

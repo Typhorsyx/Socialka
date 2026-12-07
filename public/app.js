@@ -1062,18 +1062,43 @@ function mungeOpusSection(lines, mode) {
   return lines;
 }
 
+// Music bitrate per listener shrinks as the room grows: every extra person means one more copy of the stream to upload.
+function musicBitrateForRoom() {
+  const peers = peerConnections.size;
+  if (peers >= 6) return 64000;
+  if (peers >= 4) return 96000;
+  return MUSIC_BITRATE;
+}
+
+function refreshAudioBitrates(except = null) {
+  for (const connection of peerConnections.values()) if (connection !== except) void applyAudioBitrate(connection);
+}
+
 async function applyAudioBitrate(connection, mode = selectedMode) {
   try {
     const parts = peerParts.get(connection);
+    // Voice is always sent with high priority and music with low priority, so when the upload is tight, voice is served first.
     const targets = parts
-      ? [[parts.mic.sender, AUDIO_MODES[mode].maxBitrate], ...(parts.music ? [[parts.music.sender, MUSIC_BITRATE]] : [])]
-      : connection.getSenders().filter((sender) => sender.track?.kind === 'audio').map((sender) => [sender, AUDIO_MODES[mode].maxBitrate]);
-    for (const [sender, bitrate] of targets) {
+      ? [[parts.mic.sender, AUDIO_MODES[mode].maxBitrate, 'high'], ...(parts.music ? [[parts.music.sender, musicBitrateForRoom(), 'low']] : [])]
+      : connection.getSenders().filter((sender) => sender.track?.kind === 'audio').map((sender) => [sender, AUDIO_MODES[mode].maxBitrate, 'high']);
+    for (const [sender, bitrate, priority] of targets) {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
-      for (const encoding of parameters.encodings) encoding.maxBitrate = bitrate;
+      for (const encoding of parameters.encodings) {
+        encoding.maxBitrate = bitrate;
+        encoding.priority = priority;
+        encoding.networkPriority = priority;
+      }
       try { await sender.setParameters(parameters); }
-      catch (error) { console.warn('Could not set audio bitrate:', error); }
+      catch (error) {
+        // Some browsers reject the priority fields: keep the bitrate limit at least.
+        try {
+          const fallback = sender.getParameters();
+          if (!fallback.encodings?.length) fallback.encodings = [{}];
+          for (const encoding of fallback.encodings) { encoding.maxBitrate = bitrate; delete encoding.priority; delete encoding.networkPriority; }
+          await sender.setParameters(fallback);
+        } catch (fallbackError) { console.warn('Could not set audio bitrate:', fallbackError); }
+      }
     }
   } catch (error) {
     console.warn('Could not set audio bitrate:', error);
@@ -1512,7 +1537,7 @@ async function updateDropoutDiagnostics() {
         for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate', 'useinbandfec', 'usedtx']) if (fmtp[key] !== undefined) outboundFields.push(`${key}=${fmtp[key]}`);
       }
       void musicDiagnostics(peerId, connection);
-      logPc(`audio diagnostics peer=${String(peerId).slice(0, 12)} inbound{${details.join(' ') || 'unavailable'}} outbound{${outboundFields.join(' ') || 'unavailable'}}`);
+      logPc(`audio diagnostics peer=${String(peerId).slice(0, 12)} music=${typeof music !== 'undefined' && music.playing ? 'on' : 'off'} peers=${peerConnections.size} inbound{${details.join(' ') || 'unavailable'}} outbound{${outboundFields.join(' ') || 'unavailable'}}`);
     } catch (error) {
       const name = participants.get(peerId)?.name || String(peerId).slice(0, 12);
       peerRows.push({ name, text: `stats unavailable (${error?.message || 'failed'})` });
@@ -1569,6 +1594,7 @@ function createPeerConnection(peerId) {
   peerParts.set(connection, { mic: micTransceiver, music: null });
   applyPlaybackBuffer(connection);
   applyAudioBitrate(connection);
+  refreshAudioBitrates(connection);
   updatePeerParticipantState(peerId, 'Connecting');
 
   // Opus bitrate and stereo preferences are applied on each audio sender here.
@@ -1832,6 +1858,7 @@ async function handleSignal(message) {
       disconnectAnalyser(peerId);
       peerConnections.get(peerId)?.close();
       peerConnections.delete(peerId);
+      refreshAudioBitrates();
       removeRemoteAudioElement(peerId);
       remoteVolumes.delete(peerId);
       offerInitiatedPeers.delete(peerId);
@@ -2357,6 +2384,10 @@ if (isNativeApp()) {
       logPc('native leave listener registered');
     }).catch((error) => logPc(`native leave listener registration error=${error?.message || 'unknown error'}`));
   } else logPc('native leave listener unavailable error=plugin unavailable');
+}
+// Android: the native wake-up screen covers the WebView until the client is ready (older APKs lack this method).
+if (isNativeApp()) {
+  try { Promise.resolve(nativeCallService()?.hideSplash?.()).catch(() => {}); } catch { /* Optional native method. */ }
 }
 setupPhoneCallHint();
 updateModeUI();

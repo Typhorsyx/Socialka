@@ -95,6 +95,14 @@ public class CallServicePlugin extends Plugin {
         }
     }
 
+    // The web client calls this once it is ready, which removes the native wake-up screen.
+    @PluginMethod
+    public void hideSplash(PluginCall call) {
+        android.app.Activity activity = getActivity();
+        if (activity instanceof MainActivity) ((MainActivity) activity).hideWakeSplash();
+        call.resolve();
+    }
+
     @PluginMethod
     public void stop(PluginCall call) {
         startRequested = false;

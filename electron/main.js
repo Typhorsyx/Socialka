@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, Tray, Notification, globalShortcut, session, shell, ipcMain, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, globalShortcut, session, shell, ipcMain, desktopCapturer, net } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -8,7 +8,8 @@ const path = require('path');
 // Для разработки: $env:SOCIALKA_URL='http://localhost:3000'; npm run electron
 const APP_URL = process.env.SOCIALKA_URL || 'https://socialka.onrender.com';
 const APP_ORIGIN = new URL(APP_URL).origin;
-const OFFLINE_PAGE = path.join(__dirname, 'offline.html');
+const WAKE_PAGE = path.join(__dirname, 'wake.html');
+const HEALTH_URL = new URL('/health', APP_URL).href;
 const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitized-write', 'fullscreen', 'notifications', 'display-capture']);
 
 // Музыку, запущенную удалённо (без клика на этом устройстве), нужно играть без жеста пользователя.
@@ -30,6 +31,7 @@ let isQuitting = false;
 let settings = { ...DEFAULT_SETTINGS };
 let callState = { inCall: false, muted: false };
 let lastHotkeyAt = 0;
+let loadToken = 0;
 
 function text() {
   const lang = String(app.getLocale() || 'en').slice(0, 2).toLowerCase();
@@ -106,9 +108,47 @@ function loadApp() {
   mainWindow.loadURL(APP_URL).catch(() => { /* ошибку обработает did-fail-load */ });
 }
 
-function showOffline() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.loadFile(OFFLINE_PAGE).catch(() => {});
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Проверка сервера: 'ok' (ответил наш /health), 'waking' (Render ещё просыпается) или 'offline' (нет сети).
+// Заглушка Render вместо приложения отвечает HTML, поэтому «ok» признаём только по телу ответа.
+async function checkServer(timeoutMs) {
+  let timer = null;
+  try {
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
+    const request = (async () => {
+      const response = await net.fetch(HEALTH_URL, { cache: 'no-store' });
+      const body = (await response.text()).slice(0, 32).trim();
+      return response.ok && body === 'ok' ? 'ok' : 'waking';
+    })();
+    request.catch(() => {}); // если победил таймаут, поздняя ошибка не должна падать необработанной
+    const result = await Promise.race([request, timeout]);
+    return result === 'timeout' ? 'waking' : result;
+  } catch (error) {
+    return 'offline';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Вместо белой заглушки Render показываем свою страницу и ждём, пока сервер проснётся; потом открываем клиент.
+async function startLoad() {
+  const token = ++loadToken;
+  const startedAt = Date.now();
+  let wakeShown = false;
+  const stale = () => token !== loadToken || !mainWindow || mainWindow.isDestroyed();
+  while (!stale()) {
+    const state = await checkServer(wakeShown ? 8000 : 5000);
+    if (stale()) return;
+    if (state === 'ok') { loadApp(); return; }
+    if (!wakeShown) {
+      wakeShown = true;
+      try { await mainWindow.loadFile(WAKE_PAGE); } catch (error) { /* страница не открылась, попробуем на следующем круге */ wakeShown = false; }
+      if (stale()) return;
+    }
+    if (wakeShown) mainWindow.webContents.send('socialka:wake-status', { state, startedAt });
+    await sleep(2000);
+  }
 }
 
 function setupPermissions() {
@@ -192,7 +232,7 @@ function createWindow() {
     if (!isMainFrame || errorCode === -3) return; // -3 = загрузка отменена
     if (validatedURL && validatedURL.startsWith('file://')) return;
     console.warn(`load failed: ${errorDescription} (${errorCode})`);
-    showOffline();
+    void startLoad();
   });
 
   // Без меню горячие клавиши не работают, поэтому добавляем нужные вручную.
@@ -203,13 +243,13 @@ function createWindow() {
       wc.toggleDevTools();
       event.preventDefault();
     } else if (input.key === 'F5' || (ctrl && input.key.toLowerCase() === 'r')) {
-      if (wc.getURL().startsWith('file://')) loadApp(); else wc.reload();
+      if (wc.getURL().startsWith('file://')) void startLoad(); else wc.reload();
       event.preventDefault();
     }
   });
 
-  mainWindow.on('closed', () => { mainWindow = null; });
-  loadApp();
+  mainWindow.on('closed', () => { mainWindow = null; loadToken += 1; });
+  void startLoad();
 }
 
 // Одно окно: второй запуск лишь выводит первое на передний план.
@@ -218,7 +258,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => showWindow());
 
-  ipcMain.on('socialka:retry', () => loadApp());
+  ipcMain.on('socialka:retry', () => { void startLoad(); });
   // Клиент сообщает, идёт ли звонок и выключен ли микрофон (для меню трея и уведомления от горячей клавиши).
   ipcMain.on('socialka:state', (event, state) => {
     if (!isAppUrl(event.senderFrame?.url || '') || !state || typeof state !== 'object') return;

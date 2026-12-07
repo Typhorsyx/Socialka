@@ -65,7 +65,7 @@ In a call, tap the chat button in the bottom bar (next to Mute): the chat opens 
 
 ## Android app
 
-Android builds require Node.js 20 or newer and Android Studio with an Android SDK. From the project folder, run `npx cap sync android`, then run `cd android; .\gradlew assembleDebug` in PowerShell. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Transfer the APK to the phone, allow installs from that source when Android prompts, then open the APK to install it. The app loads its web client from the configured Render server URL, so web-only updates arrive without rebuilding; native code or permission changes require building and installing a new APK. Render's free service may be asleep, so the first connection can be delayed while it cold-starts.
+Android builds require Node.js 20 or newer and Android Studio with an Android SDK. From the project folder, run `npx cap sync android`, then run `cd android; .\gradlew assembleDebug` in PowerShell. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Transfer the APK to the phone, allow installs from that source when Android prompts, then open the APK to install it. The app loads its web client from the configured Render server URL, so web-only updates arrive without rebuilding; native code or permission changes require building and installing a new APK. Render's free service may be asleep, so the first connection can be delayed while it cold-starts: the app shows its own "server is waking up" screen (native, in `MainActivity.java`; the web client removes it through `CallService.hideSplash`) instead of Render's loading page. The Windows app does the same with `electron/wake.html`: it polls `/health` and opens the client once the server answers `ok`.
 
 ## Background behavior
 
@@ -78,3 +78,8 @@ In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and
 - The client reconnects its signaling WebSocket and rejoins its room after a dropped connection.
 - The client uses Google's public STUN server. A TURN server may be needed for some networks; the ICE configuration is marked in `public/app.js`.
 - Comments in `public/app.js` mark where future Opus refinements and chat signaling can be added.
+
+
+## Audio priorities
+
+Voice is sent with high priority and music with low priority (`applyAudioBitrate`), so when the upload is tight, voice is served first. The music bitrate per listener drops with room size: 128 kbps up to 3 other people, 96 kbps for 4 to 5, 64 kbps for 6 or more. The debug log line `audio diagnostics` shows `music=on|off` and `peers=N`, which makes it possible to compare voice loss, jitter and concealment with and without music.
