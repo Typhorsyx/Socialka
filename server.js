@@ -3,6 +3,7 @@ const http = require('http');
 const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
+const { setupAccounts } = require('./accounts');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -248,6 +249,7 @@ app.get('/api/rooms/:code', (req, res) => {
   if (!room) return res.status(404).json({ error: 'Room not found.' });
   res.json({ roomCode, settings: publicRoomSettings(room) });
 });
+setupAccounts(app, express);
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (_req, res) => res.type('text').send('ok'));
 

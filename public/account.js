@@ -1,0 +1,322 @@
+// Аккаунты (этап A1): вход по почте и паролю через Firebase Authentication, подтверждение почты,
+// сброс пароля и никнейм. Профиль хранит сервер (/api/account/*), в Firestore клиент не ходит.
+// Если на сервере аккаунты не настроены, карточка входа скрыта и приложение работает как раньше (гостевой режим).
+'use strict';
+
+(() => {
+  const FIREBASE_VERSION = '10.14.1';
+  const SDK_SCRIPTS = [
+    `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`,
+    `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth-compat.js`
+  ];
+  const RESEND_COOLDOWN_MS = 60000;
+  const $ = (selector) => document.querySelector(selector);
+
+  const card = $('#account-card');
+  if (!card) return;
+  const el = {
+    guestRow: $('#account-guest'), userRow: $('#account-user'), avatar: $('#account-avatar'), nick: $('#account-nick'), email: $('#account-email'),
+    openSignin: $('#account-open-signin'), openProfile: $('#account-open-profile'),
+    sheet: $('#account-sheet'), title: $('#account-title'), form: $('#account-form'), intro: $('#account-intro'),
+    emailField: $('#account-email-field'), emailInput: $('#account-email-input'),
+    passwordField: $('#account-password-field'), passwordInput: $('#account-password-input'), passwordHint: $('#account-password-hint'),
+    nickField: $('#account-nick-field'), nickInput: $('#account-nick-input'),
+    submit: $('#account-submit'), secondary: $('#account-secondary'), status: $('#account-status'),
+    linkA: $('#account-link-a'), linkB: $('#account-link-b'), displayName: $('#display-name')
+  };
+
+  let auth = null;
+  let profile = null; // { email, emailVerified, nick } или null, когда не вошли
+  let view = 'signin';
+  let nickEditing = false;
+  let busy = false;
+  let resendAt = 0;
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`load ${src}`));
+      document.head.appendChild(script);
+    });
+  }
+
+  async function api(method, path, body, retry = true) {
+    const user = auth.currentUser;
+    if (!user) throw { code: 'no-token' };
+    const token = await user.getIdToken(!retry);
+    let response;
+    try {
+      response = await fetch(`/api/account${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store'
+      });
+    } catch { throw { code: 'network' }; }
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401 && retry) return api(method, path, body, false);
+    if (!response.ok) throw { code: data.error || 'server-error' };
+    return data;
+  }
+
+  const AUTH_ERRORS = {
+    'auth/invalid-email': 'Check the email address.',
+    'auth/missing-email': 'Check the email address.',
+    'auth/invalid-credential': 'Wrong email or password.',
+    'auth/invalid-login-credentials': 'Wrong email or password.',
+    'auth/wrong-password': 'Wrong email or password.',
+    'auth/user-not-found': 'Wrong email or password.',
+    'auth/missing-password': 'Wrong email or password.',
+    'auth/email-already-in-use': 'This email is already registered. Try signing in.',
+    'auth/weak-password': 'Password is too short (at least 6 characters).',
+    'auth/too-many-requests': 'Too many attempts. Try again in a few minutes.',
+    'auth/network-request-failed': 'No connection. Check the internet and try again.',
+    'auth/user-disabled': 'This account is disabled.'
+  };
+  const SERVER_ERRORS = {
+    'nick-invalid': 'Nickname must be 3 to 20 characters: letters, digits, dot, dash or underscore.',
+    'nick-reserved': 'This nickname is not available.',
+    'nick-taken': 'This nickname is already taken.',
+    'email-not-verified': 'Confirm your email first.',
+    'bad-token': 'Your session has expired. Sign in again.',
+    'no-token': 'Your session has expired. Sign in again.',
+    'rate-limit': 'Too many requests. Wait a minute.',
+    network: 'No connection. Check the internet and try again.'
+  };
+  function errorText(error) {
+    return t(AUTH_ERRORS[error?.code] || SERVER_ERRORS[error?.code] || 'Something went wrong. Try again.');
+  }
+
+  function setStatus(text, ok = false) {
+    el.status.textContent = text || '';
+    el.status.classList.toggle('ok', ok);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    el.submit.disabled = value;
+    el.secondary.disabled = value;
+  }
+
+  // ---------- карточка на главном экране ----------
+  function renderCard() {
+    el.guestRow.hidden = Boolean(profile);
+    el.userRow.hidden = !profile;
+    if (!profile) return;
+    const shown = profile.nick || (profile.emailVerified ? t('Choose a nickname') : t('Confirm your email'));
+    el.nick.textContent = shown;
+    el.email.textContent = profile.email || '';
+    el.avatar.textContent = (profile.nick || profile.email || '?').trim().charAt(0).toUpperCase();
+  }
+
+  function applyNickToName() {
+    if (!profile?.nick || !el.displayName) return;
+    el.displayName.value = profile.nick;
+    el.displayName.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  async function loadProfile() {
+    const user = auth.currentUser;
+    if (!user) { profile = null; return; }
+    if (!user.emailVerified) { profile = { email: user.email, emailVerified: false, nick: null }; return; }
+    try {
+      const data = await api('GET', '/me');
+      profile = { email: data.email || user.email, emailVerified: true, nick: data.nick || null };
+    } catch (error) {
+      // Нет связи с сервером: показываем, что вошли, но ник пока неизвестен.
+      profile = { email: user.email, emailVerified: true, nick: profile?.nick || null };
+      if (error?.code === 'bad-token') setStatus(errorText(error));
+    }
+    applyNickToName();
+  }
+
+  // ---------- экран входа (sheet) ----------
+  function setVisible(element, visible) { element.hidden = !visible; }
+
+  function configure({ title, intro, email, password, passwordNew, nick, submit, secondary, linkA, linkB }) {
+    el.title.textContent = t(title);
+    el.intro.textContent = intro || '';
+    setVisible(el.intro, Boolean(intro));
+    setVisible(el.emailField, Boolean(email));
+    setVisible(el.passwordField, Boolean(password));
+    setVisible(el.passwordHint, Boolean(passwordNew));
+    el.passwordInput.autocomplete = passwordNew ? 'new-password' : 'current-password';
+    setVisible(el.nickField, Boolean(nick));
+    setVisible(el.submit, Boolean(submit));
+    el.submit.textContent = submit ? t(submit) : '';
+    setVisible(el.secondary, Boolean(secondary));
+    el.secondary.textContent = secondary ? t(secondary.label) : '';
+    el.secondary.onclick = secondary ? secondary.run : null;
+    for (const [button, link] of [[el.linkA, linkA], [el.linkB, linkB]]) {
+      setVisible(button, Boolean(link));
+      button.textContent = link ? t(link.label) : '';
+      button.onclick = link ? link.run : null;
+    }
+  }
+
+  function showView(name, { keepStatus = false } = {}) {
+    view = name;
+    if (!keepStatus) setStatus('');
+    const email = profile?.email || el.emailInput.value.trim();
+    if (name === 'signin') {
+      configure({ title: 'Sign in', email: true, password: true, submit: 'Sign in',
+        linkA: { label: 'Forgot password?', run: () => showView('reset') }, linkB: { label: 'No account yet? Create one', run: () => showView('register') } });
+    } else if (name === 'register') {
+      configure({ title: 'Create account', email: true, password: true, passwordNew: true, submit: 'Create account',
+        linkA: { label: 'Already have an account? Sign in', run: () => showView('signin') } });
+    } else if (name === 'reset') {
+      configure({ title: 'Reset password', intro: t('Enter your email and we will send a link to set a new password.'), email: true, submit: 'Send link',
+        linkA: { label: 'Back to sign in', run: () => showView('signin') } });
+    } else if (name === 'verify') {
+      configure({ title: 'Confirm your email', intro: `${t('We sent a letter to {email}. Open it, tap the link, then come back here.', { email })} ${t('Check the Spam folder too.')}`, submit: 'I confirmed',
+        secondary: { label: 'Send again', run: resendVerification }, linkA: { label: 'Sign out', run: signOut } });
+    } else if (name === 'nick') {
+      configure({ title: 'Choose a nickname', intro: t('Friends will find you by it. 3 to 20 characters: letters, digits, dot, dash, underscore.'), nick: true, submit: 'Save',
+        linkA: nickEditing ? { label: 'Back', run: () => { nickEditing = false; showView('profile'); } } : { label: 'Sign out', run: signOut } });
+      if (!el.nickInput.value) el.nickInput.value = profile?.nick || '';
+    } else if (name === 'profile') {
+      configure({ title: 'Your account', intro: `${profile?.nick || ''} · ${profile?.email || ''}`, secondary: { label: 'Change nickname', run: () => { nickEditing = true; el.nickInput.value = profile?.nick || ''; showView('nick'); } },
+        linkA: { label: 'Sign out', run: signOut } });
+    }
+  }
+
+  function viewForState(preferred) {
+    if (!profile) return preferred === 'register' ? 'register' : 'signin';
+    if (!profile.emailVerified) return 'verify';
+    if (!profile.nick) return 'nick';
+    return 'profile';
+  }
+
+  function openSheet(preferred) {
+    nickEditing = false;
+    el.passwordInput.value = '';
+    showView(viewForState(preferred));
+    el.sheet.hidden = false;
+    setTimeout(() => [el.emailInput, el.passwordInput, el.nickInput].find((input) => !input.closest('[hidden]'))?.focus(), 50);
+  }
+
+  function closeSheet() {
+    el.sheet.hidden = true;
+    el.passwordInput.value = '';
+    setStatus('');
+  }
+
+  // ---------- действия ----------
+  async function afterAuthChange(preferred) {
+    await loadProfile();
+    renderCard();
+    if (el.sheet.hidden) return;
+    const next = viewForState(preferred);
+    if (next === 'profile') closeSheet(); // всё готово: вошли, почта подтверждена, ник есть
+    else showView(next);
+  }
+
+  async function resendVerification() {
+    const user = auth.currentUser;
+    if (!user || busy) return;
+    const wait = Math.ceil((resendAt - Date.now()) / 1000);
+    if (wait > 0) return setStatus(t('Wait {n} s before sending again.', { n: wait }));
+    setBusy(true);
+    try {
+      auth.languageCode = getLanguage();
+      await user.sendEmailVerification();
+      resendAt = Date.now() + RESEND_COOLDOWN_MS;
+      setStatus(t('Letter sent.'), true);
+    } catch (error) { setStatus(errorText(error)); }
+    setBusy(false);
+  }
+
+  async function checkVerified(silent) {
+    const user = auth.currentUser;
+    if (!user || user.emailVerified && profile?.emailVerified) return;
+    try { await user.reload(); } catch (error) { if (!silent) setStatus(errorText(error)); return; }
+    if (!user.emailVerified) { if (!silent) setStatus(t('Email is not confirmed yet. Open the link in the letter.')); return; }
+    try { await user.getIdToken(true); } catch { /* повторим в api() */ }
+    await afterAuthChange();
+  }
+
+  async function signOut() {
+    try { await auth.signOut(); } catch { /* уже вышли */ }
+    profile = null;
+    renderCard();
+    closeSheet();
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !auth) return;
+    const email = el.emailInput.value.trim();
+    const password = el.passwordInput.value;
+    setStatus('');
+    setBusy(true);
+    try {
+      if (view === 'signin') {
+        if (!email) throw { code: 'auth/invalid-email' };
+        await auth.signInWithEmailAndPassword(email, password);
+        await afterAuthChange();
+      } else if (view === 'register') {
+        if (!email) throw { code: 'auth/invalid-email' };
+        if (password.length < 6) throw { code: 'auth/weak-password' };
+        auth.languageCode = getLanguage();
+        const credential = await auth.createUserWithEmailAndPassword(email, password);
+        try { await credential.user.sendEmailVerification(); resendAt = Date.now() + RESEND_COOLDOWN_MS; } catch { /* можно отправить ещё раз кнопкой */ }
+        await afterAuthChange();
+      } else if (view === 'reset') {
+        if (!email) throw { code: 'auth/invalid-email' };
+        auth.languageCode = getLanguage();
+        try { await auth.sendPasswordResetEmail(email); }
+        catch (error) { if (error?.code !== 'auth/user-not-found') throw error; }
+        setStatus(t('If this email has an account, a letter with a link is on its way.'), true);
+      } else if (view === 'verify') {
+        await checkVerified(false);
+      } else if (view === 'nick') {
+        const data = await api('POST', '/nick', { nick: el.nickInput.value });
+        profile = { email: data.email, emailVerified: true, nick: data.nick };
+        nickEditing = false;
+        renderCard();
+        applyNickToName();
+        closeSheet();
+      }
+    } catch (error) {
+      setStatus(errorText(error));
+    }
+    el.passwordInput.value = '';
+    setBusy(false);
+  }
+
+  async function init() {
+    let config;
+    try {
+      const response = await fetch('/api/account/config', { cache: 'no-store' });
+      config = await response.json();
+    } catch { return; }
+    if (!config?.enabled || !config.firebase) return;
+    try { for (const src of SDK_SCRIPTS) await loadScript(src); }
+    catch { return; } // нет доступа к Firebase: остаёмся в гостевом режиме
+    try {
+      window.firebase.initializeApp(config.firebase);
+      auth = window.firebase.auth();
+    } catch { return; }
+    auth.languageCode = getLanguage();
+    onLanguageChange((language) => {
+      auth.languageCode = language;
+      renderCard();
+      if (!el.sheet.hidden) showView(view);
+    });
+    card.hidden = false;
+    el.openSignin.addEventListener('click', () => openSheet('signin'));
+    el.openProfile.addEventListener('click', () => openSheet());
+    el.form.addEventListener('submit', submit);
+    for (const target of document.querySelectorAll('[data-close-account]')) target.addEventListener('click', closeSheet);
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.sheet.hidden) closeSheet(); });
+    // Пользователь подтвердил почту в браузере/почтовом приложении и вернулся: проверяем без нажатия кнопки.
+    const recheck = () => { if (!el.sheet.hidden && view === 'verify') checkVerified(true); };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
+    auth.onAuthStateChanged(async () => { await loadProfile(); renderCard(); });
+  }
+
+  init();
+})();

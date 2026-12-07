@@ -1,4 +1,4 @@
-# Socialka (stage 8a)
+# Socialka
 
 A small, room-code voice calling app built with Node.js, Express, WebSocket signaling, and a plain HTML/CSS/JavaScript client.
 
@@ -83,3 +83,12 @@ In the PWA, Socialka uses Media Session controls for mute/unmute and hangup, and
 ## Audio priorities
 
 Voice is sent with high priority and music with low priority (`applyAudioBitrate`), so when the upload is tight, voice is served first. The music bitrate per listener drops with room size: 128 kbps up to 3 other people, 96 kbps for 4 to 5, 64 kbps for 6 or more. The debug log line `audio diagnostics` shows `music=on|off` and `peers=N`, which makes it possible to compare voice loss, jitter and concealment with and without music.
+
+## Accounts (stage A1)
+
+Optional sign-in by email: Firebase Authentication keeps the email and password, the server (`accounts.js`) verifies the Firebase ID token and keeps the profile (nickname) in Firestore through `firebase-admin`. The client never talks to Firestore directly, so the Firestore rules deny all client access. Guest entry by room code stays as it was. Without the two environment variables below the accounts are simply switched off.
+
+- `FIREBASE_SERVICE_ACCOUNT`: the service account key (JSON, or the same JSON in base64).
+- `FIREBASE_WEB_CONFIG`: the web app config from the Firebase console (the `firebaseConfig` object, JSON or as copied).
+
+Needs `npm install firebase-admin`. Tests: `node --test test/accounts.test.js`.
