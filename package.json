@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "electron": "electron electron/main.js"
+    "electron": "electron electron/main.js",
+    "dist": "electron-builder --win"
   },
   "engines": {
     "node": ">=18"
@@ -19,6 +20,44 @@
     "@capacitor/android": "^9.1.0",
     "@capacitor/cli": "^9.1.0",
     "@capacitor/core": "^9.1.0",
-    "electron": "^45.6.1"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Typhorsyx",
+  "build": {
+    "appId": "com.typhorsyx.socialka",
+    "productName": "Socialka",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "extraMetadata": {
+      "main": "electron/main.js"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json",
+      "!**/node_modules/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Socialka",
+      "artifactName": "Socialka-Setup-${version}.exe"
+    }
   }
 }
