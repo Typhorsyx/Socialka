@@ -260,7 +260,8 @@ const I18N_DICTIONARY = {
     '{n} new': 'нових: {n}',
     'You are sending messages too fast. Wait a few seconds.': 'Ви надсилаєте повідомлення надто швидко. Зачекайте кілька секунд.',
     'Message must be text.': 'Повідомлення має бути текстом.',
-    'Join a room before chatting.': 'Увійдіть до кімнати, щоб писати в чат.'
+    'Join a room before chatting.': 'Увійдіть до кімнати, щоб писати в чат.',
+    'Close chat': 'Закрити чат'
   },
   ru: {
     '+ Queue': '+ В очередь',
@@ -489,14 +490,15 @@ const I18N_DICTIONARY = {
     'The queue is empty. Add your own tracks from "My files" below.': 'Очередь пуста. Добавьте свои треки из раздела «Мои файлы» ниже.',
     'Each track plays from the device of the person who added it, so they need to stay in the room.': 'Каждый трек играет с устройства того, кто его добавил, поэтому этот участник должен оставаться в комнате.',
     'Chat': 'Чат',
-    'Send': 'Отправить',
     'Write a message': 'Напишите сообщение',
     'Message': 'Сообщение',
     'No messages yet. Messages are kept only while the room exists.': 'Сообщений пока нет. Они хранятся, только пока существует комната.',
     '{n} new': 'новых: {n}',
     'You are sending messages too fast. Wait a few seconds.': 'Вы отправляете сообщения слишком быстро. Подождите несколько секунд.',
     'Message must be text.': 'Сообщение должно быть текстом.',
-    'Join a room before chatting.': 'Войдите в комнату, чтобы писать в чат.'
+    'Join a room before chatting.': 'Войдите в комнату, чтобы писать в чат.',
+    'Close chat': 'Закрыть чат',
+    'Send': 'Отправить'
   }
 };
 

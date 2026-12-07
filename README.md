@@ -57,7 +57,7 @@ If a track's owner loses the connection, their tracks stay in the queue greyed o
 
 ## Chat (stage 9)
 
-In a call, open **Chat** to write to everybody in the room. Messages are plain text (up to 500 characters, Enter sends, Shift+Enter adds a line), links are clickable, and the last 100 messages are kept by the server in memory while the room exists, so people who join or reconnect see the history. There is a short rate limit against spam, and the Chat header shows how many new messages arrived while it was closed.
+In a call, tap the chat button in the bottom bar (next to Mute): the chat opens as a bottom sheet so the call stays visible above it, and while it is closed a badge counts new messages and a short banner shows the newest one. Write to everybody in the room. Messages are plain text (up to 500 characters, Enter sends, Shift+Enter adds a line), links are clickable, and the last 100 messages are kept by the server in memory while the room exists, so people who join or reconnect see the history. There is a short rate limit against spam.
 
 ## Android app
 
