@@ -135,7 +135,6 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
   return { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick };
 }
 
-// Подключает аккаунты к express-приложению. Без настроек отдаёт {enabled:false}, остальное приложение не трогает.
 // firebase-admin 12+ даёт модульный API (firebase-admin/app, /auth, /firestore); старый admin.credential в 14-й версии убран.
 // Сначала пробуем модульный API, затем старый (для старых версий пакета). Загрузчик можно подменить в тестах.
 function loadFirebase() {
