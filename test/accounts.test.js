@@ -70,3 +70,21 @@ test('profile and nickname flow', async () => {
   const c = await accounts.authenticate(req('c'));
   await assert.rejects(accounts.setNick(c, 'Carl'), { code: 'email-not-verified' });
 });
+
+test('setupAccounts: модульный загрузчик включает аккаунты', () => {
+  const { setupAccounts } = require('../accounts');
+  const routes = [];
+  const app = { get: (p) => routes.push(p), use: (p) => routes.push(p) };
+  const express = { Router: () => ({ use() {}, get() {}, post() {} }), json: () => () => {} };
+  const sa = JSON.stringify({ private_key: 'k', client_email: 'e@x' });
+  const web = JSON.stringify({ apiKey: 'a', projectId: 'p', appId: 'i' });
+  const log = console.log; const lines = []; console.log = (l) => lines.push(l);
+  try {
+    const ok = setupAccounts(app, express, { FIREBASE_SERVICE_ACCOUNT: sa, FIREBASE_WEB_CONFIG: web }, () => ({ init: () => ({ auth: {}, db: {} }) }));
+    assert.ok(ok && ok.enabled);
+    assert.ok(lines.some((l) => l.includes('[account] enabled')));
+    const bad = setupAccounts(app, express, { FIREBASE_SERVICE_ACCOUNT: sa, FIREBASE_WEB_CONFIG: web }, () => { throw new Error('unsupported'); });
+    assert.equal(bad, null);
+    assert.ok(lines.some((l) => l.includes('load failed')));
+  } finally { console.log = log; }
+});

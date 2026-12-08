@@ -69,9 +69,7 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
   const meLimiter = createLimiter(120, 60000, now);
   const nickLimiter = createLimiter(12, 60000, now);
 
-  async function authenticate(req) {
-    const header = String(req.headers.authorization || '');
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  async function verifyToken(token) {
     if (!token) throw new AccountError(401, 'no-token', 'Sign in first.');
     try {
       const decoded = await auth.verifyIdToken(token);
@@ -79,6 +77,11 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
     } catch {
       throw new AccountError(401, 'bad-token', 'Your session has expired. Sign in again.');
     }
+  }
+
+  async function authenticate(req) {
+    const header = String(req.headers.authorization || '');
+    return verifyToken(header.startsWith('Bearer ') ? header.slice(7).trim() : '');
   }
 
   async function getProfile(user) {
@@ -129,11 +132,41 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
     app.use('/api/account', router);
   }
 
-  return { enabled: true, register, authenticate, getProfile, setNick };
+  return { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick };
+}
+
+// firebase-admin 12+ даёт модульный API (firebase-admin/app, /auth, /firestore); старый admin.credential в 14-й версии убран.
+// Сначала пробуем модульный API, затем старый (для старых версий пакета). Загрузчик можно подменить в тестах.
+function loadFirebase() {
+  let modular = null;
+  try {
+    const app = require('firebase-admin/app');
+    const auth = require('firebase-admin/auth');
+    const firestore = require('firebase-admin/firestore');
+    modular = { app, auth, firestore };
+  } catch (error) {
+    if (error && error.code !== 'MODULE_NOT_FOUND') throw error;
+  }
+  if (modular && typeof modular.app.cert === 'function' && typeof modular.app.initializeApp === 'function') {
+    return {
+      init: (serviceAccount) => {
+        const app = modular.app.initializeApp({ credential: modular.app.cert(serviceAccount) });
+        return { auth: modular.auth.getAuth(app), db: modular.firestore.getFirestore(app) };
+      },
+    };
+  }
+  const admin = require('firebase-admin');
+  if (!admin.credential || typeof admin.credential.cert !== 'function') throw new Error('unsupported firebase-admin version');
+  return {
+    init: (serviceAccount) => {
+      admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+      return { auth: admin.auth(), db: admin.firestore() };
+    },
+  };
 }
 
 // Подключает аккаунты к express-приложению. Без настроек отдаёт {enabled:false}, остальное приложение не трогает.
-function setupAccounts(app, express, env = process.env) {
+function setupAccounts(app, express, env = process.env, loader = loadFirebase) {
   const serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
   const webConfig = parseWebConfig(env.FIREBASE_WEB_CONFIG);
   const disable = (reason) => {
@@ -142,12 +175,15 @@ function setupAccounts(app, express, env = process.env) {
     return null;
   };
   if (!serviceAccount || !webConfig) return disable('set FIREBASE_SERVICE_ACCOUNT and FIREBASE_WEB_CONFIG');
-  let admin;
-  try { admin = require('firebase-admin'); }
-  catch { return disable('firebase-admin is not installed (npm install firebase-admin)'); }
+  let firebase;
+  try { firebase = loader(); }
+  catch (error) {
+    if (error && error.code === 'MODULE_NOT_FOUND') return disable('firebase-admin is not installed (npm install firebase-admin)');
+    return disable(`load failed: ${String(error && error.message).slice(0, 160)}`);
+  }
   try {
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-    const accounts = createAccounts({ auth: admin.auth(), db: admin.firestore(), webConfig });
+    const { auth, db } = firebase.init(serviceAccount);
+    const accounts = createAccounts({ auth, db, webConfig });
     accounts.register(app, express);
     console.log(`[account] enabled, project ${webConfig.projectId}`);
     return accounts;
@@ -156,4 +192,4 @@ function setupAccounts(app, express, env = process.env) {
   }
 }
 
-module.exports = { setupAccounts, createAccounts, parseWebConfig, parseServiceAccount, normalizeNick, AccountError };
+module.exports = { createLimiter, setupAccounts, createAccounts, parseWebConfig, parseServiceAccount, normalizeNick, AccountError };
