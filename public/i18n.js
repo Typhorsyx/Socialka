@@ -373,7 +373,13 @@ const I18N_DICTIONARY = {
     'This email is already registered with another sign-in method.': 'Ця пошта вже зареєстрована іншим способом входу.',
     'This site is not allowed for Google sign-in yet.': 'Цьому сайту ще не дозволено вхід через Google.',
     'Google sign-in is not enabled yet.': 'Вхід через Google ще не ввімкнено.',
-    'Google sign-in did not work. Try again.': 'Вхід через Google не вдався. Спробуйте ще раз.'
+    'Google sign-in did not work. Try again.': 'Вхід через Google не вдався. Спробуйте ще раз.',
+    'Finish signing in in your browser, then come back here.': 'Завершіть вхід у браузері, потім поверніться сюди.',
+    'Sign-in took too long. Try again.': 'Вхід тривав надто довго. Спробуйте ще раз.',
+    'Sign in to Socialka': 'Вхід у Socialka',
+    'You are signing in to the Socialka app on your computer. Continue with Google here, then return to the app.': 'Ви входите в застосунок Socialka на комп’ютері. Продовжіть з Google тут, потім поверніться до застосунку.',
+    'Done. Returning to the app…': 'Готово. Повертаємося до застосунку…',
+    'This link is not valid. Start sign-in again from the app.': 'Це посилання недійсне. Почніть вхід ще раз із застосунку.'
   },
   ru: {
     'Friends': 'Друзья',
@@ -722,7 +728,13 @@ const I18N_DICTIONARY = {
     'This email is already registered with another sign-in method.': 'Эта почта уже зарегистрирована другим способом входа.',
     'This site is not allowed for Google sign-in yet.': 'Этому сайту ещё не разрешён вход через Google.',
     'Google sign-in is not enabled yet.': 'Вход через Google ещё не включён.',
-    'Google sign-in did not work. Try again.': 'Вход через Google не удался. Попробуйте ещё раз.'
+    'Google sign-in did not work. Try again.': 'Вход через Google не удался. Попробуйте ещё раз.',
+    'Finish signing in in your browser, then come back here.': 'Завершите вход в браузере, потом вернитесь сюда.',
+    'Sign-in took too long. Try again.': 'Вход занял слишком много времени. Попробуйте ещё раз.',
+    'Sign in to Socialka': 'Вход в Socialka',
+    'You are signing in to the Socialka app on your computer. Continue with Google here, then return to the app.': 'Вы входите в приложение Socialka на компьютере. Продолжите с Google здесь, потом вернитесь в приложение.',
+    'Done. Returning to the app…': 'Готово. Возвращаемся в приложение…',
+    'This link is not valid. Start sign-in again from the app.': 'Эта ссылка недействительна. Начните вход заново из приложения.'
   }
 };
 

@@ -1,5 +1,5 @@
 // Аккаунты (этап A1): вход по почте и паролю через Firebase Authentication, подтверждение почты,
-// сброс пароля и никнейм. Этап G1: вход остаётся между запусками, вход через Google (в браузере). Профиль хранит сервер (/api/account/*), в Firestore клиент не ходит.
+// сброс пароля и никнейм. Этап G1: вход остаётся между запусками, вход через Google (в браузере). G2: в приложении Android. G3: в приложении Windows (через системный браузер). Профиль хранит сервер (/api/account/*), в Firestore клиент не ходит.
 // Если на сервере аккаунты не настроены, карточка входа скрыта и приложение работает как раньше (гостевой режим).
 'use strict';
 
@@ -80,16 +80,19 @@
     'auth/account-exists-with-different-credential': 'This email is already registered with another sign-in method.',
     'auth/unauthorized-domain': 'This site is not allowed for Google sign-in yet.',
     'auth/operation-not-allowed': 'Google sign-in is not enabled yet.',
+    'desktop-timeout': 'Sign-in took too long. Try again.',
     'google-failed': 'Google sign-in did not work. Try again.',
     'google-no-token': 'Google sign-in did not work. Try again.'
   };
   // Google не пускает во встроенные окна (приложение на Android, Electron, браузеры внутри соцсетей): там кнопку не показываем.
   // Исключение: в приложении Android вход делает системное окно Google через плагин (этап G2), кнопка есть, если плагин встроен в APK.
+  // В приложении Windows (этап G3) вход идёт через системный браузер: кнопка есть, если в .exe встроен googleSignIn (старые сборки без него кнопку не покажут).
   const nativeGoogle = () => (window.Capacitor?.isNativePlatform?.() ? window.Capacitor?.Plugins?.FirebaseAuthentication || null : null);
   function googleSupported() {
     const agent = navigator.userAgent || '';
     if (window.Capacitor?.isNativePlatform?.()) return Boolean(nativeGoogle());
-    if (/Electron\//.test(agent) || /; wv\)/.test(agent) || /(FBAN|FBAV|Instagram|Line\/|Snapchat|MicroMessenger)/.test(agent)) return false;
+    if (/Electron\//.test(agent)) return typeof window.socialkaDesktop?.googleSignIn === 'function';
+    if (/; wv\)/.test(agent) || /(FBAN|FBAV|Instagram|Line\/|Snapchat|MicroMessenger)/.test(agent)) return false;
     return true;
   }
   // Последний известный профиль: чтобы при запуске сразу показать ник, не дожидаясь сервера (Render Free просыпается до минуты).
@@ -239,6 +242,7 @@
   }
 
   function closeSheet() {
+    if (busy) window.socialkaDesktop?.cancelGoogleSignIn?.(); // закрыли окно, пока ждали вход в браузере: отменяем ожидание
     el.sheet.hidden = true;
     el.passwordInput.value = '';
     setStatus('');
@@ -294,7 +298,14 @@
     try {
       auth.languageCode = getLanguage();
       const native = nativeGoogle();
-      if (native) {
+      if (window.socialkaDesktop?.googleSignIn && /Electron\//.test(navigator.userAgent || '')) {
+        // Приложение Windows: Google открывается в системном браузере, приложение получает токен обратно (этап G3).
+        setStatus(t('Finish signing in in your browser, then come back here.'));
+        const result = await window.socialkaDesktop.googleSignIn(getLanguage());
+        if (!result?.ok) throw { code: result?.error === 'cancelled' ? 'SIGN_IN_CANCELED' : result?.error === 'timeout' ? 'desktop-timeout' : 'google-failed' };
+        await auth.signInWithCustomToken(result.token);
+        setStatus('');
+      } else if (native) {
         // Приложение Android: системное окно выбора аккаунта Google, плагин отдаёт idToken, дальше входим тем же Firebase, что и в браузере.
         const result = await native.signInWithGoogle();
         const idToken = result?.credential?.idToken;

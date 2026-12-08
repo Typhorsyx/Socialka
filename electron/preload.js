@@ -11,5 +11,7 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   retry: () => ipcRenderer.send('socialka:retry'),
   onWakeStatus: (callback) => { ipcRenderer.on('socialka:wake-status', (event, status) => callback(status)); },
   setState: (state) => ipcRenderer.send('socialka:state', { inCall: state?.inCall === true, muted: state?.muted === true }),
+  googleSignIn: (lang) => ipcRenderer.invoke('socialka:google-sign-in', String(lang || '')),
+  cancelGoogleSignIn: () => ipcRenderer.send('socialka:google-cancel'),
   onToggleMute: (callback) => { ipcRenderer.on('socialka:toggle-mute', () => callback()); },
 });

@@ -88,3 +88,17 @@ test('setupAccounts: модульный загрузчик включает ак
     assert.ok(lines.some((l) => l.includes('load failed')));
   } finally { console.log = log; }
 });
+
+test('desktop token: только для вошедшего и только для своего uid', async () => {
+  const { db } = fakeDb();
+  const minted = [];
+  const accounts = createAccounts({ auth: { ...auth, createCustomToken: async (uid) => { minted.push(uid); return `custom-${uid}`; } }, db, webConfig: {} });
+  const a = await accounts.authenticate(req('a'));
+  assert.strictEqual(await accounts.desktopToken(a), 'custom-a');
+  assert.deepStrictEqual(minted, ['a']);
+  const c = await accounts.authenticate(req('c')); // почта не подтверждена
+  await assert.rejects(accounts.desktopToken(c), { status: 403, code: 'email-not-verified' });
+  assert.deepStrictEqual(minted, ['a']);
+  for (let i = 0; i < 9; i += 1) await accounts.desktopToken(a); // всего 10 в минуту
+  await assert.rejects(accounts.desktopToken(a), { status: 429 });
+});

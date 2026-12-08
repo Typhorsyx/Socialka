@@ -68,6 +68,7 @@ function createLimiter(max, windowMs, now = Date.now) {
 function createAccounts({ auth, db, webConfig, now = Date.now }) {
   const meLimiter = createLimiter(120, 60000, now);
   const nickLimiter = createLimiter(12, 60000, now);
+  const desktopLimiter = createLimiter(10, 60000, now);
 
   async function verifyToken(token) {
     if (!token) throw new AccountError(401, 'no-token', 'Sign in first.');
@@ -106,6 +107,15 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
     return getProfile(user);
   }
 
+  // Этап G3: вход через Google в Windows-приложении. Окно Electron Google не пускает, поэтому человек входит в системном браузере
+  // на странице /desktop-login.html, а сервер по его ID-токену выдаёт короткоживущий (до часа) custom-токен для приложения (signInWithCustomToken).
+  // Токен выдаётся только тому, кто уже вошёл (проверяем ID-токен), и только для его собственного uid.
+  async function desktopToken(user) {
+    if (!user.emailVerified) throw new AccountError(403, 'email-not-verified', 'Confirm your email first.');
+    if (!desktopLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
+    return auth.createCustomToken(user.uid);
+  }
+
   function register(app, express) {
     const router = express.Router();
     router.use(express.json({ limit: '2kb' }));
@@ -129,10 +139,14 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
       if (!nickLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
       res.json(await setNick(user, req.body?.nick));
     }));
+    router.post('/desktop-token', wrap(async (req, res) => {
+      const user = await authenticate(req);
+      res.json({ token: await desktopToken(user) });
+    }));
     app.use('/api/account', router);
   }
 
-  return { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick };
+  return { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick, desktopToken };
 }
 
 // firebase-admin 12+ даёт модульный API (firebase-admin/app, /auth, /firestore); старый admin.credential в 14-й версии убран.

@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, Tray, Notification, globalShortcut, session, shell, ipcMain, desktopCapturer, net } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { startGoogleLogin } = require('./google-login');
 
 // Клиент грузится с сервера, поэтому обновления клиента приходят без пересборки .exe.
 // Для разработки: $env:SOCIALKA_URL='http://localhost:3000'; npm run electron
@@ -32,6 +33,7 @@ let settings = { ...DEFAULT_SETTINGS };
 let callState = { inCall: false, muted: false };
 let lastHotkeyAt = 0;
 let loadToken = 0;
+let googleLogin = null;
 
 function text() {
   const lang = String(app.getLocale() || 'en').slice(0, 2).toLowerCase();
@@ -270,6 +272,25 @@ if (!app.requestSingleInstanceLock()) {
       new Notification({ title: 'Socialka', body: next.muted ? text().micOff : text().micOn, silent: true }).show();
     }
   });
+  // Этап G3: вход через Google в системном браузере (окно Electron Google не пускает). Возвращает { ok, token } или { ok: false, error }.
+  ipcMain.handle('socialka:google-sign-in', async (event, lang) => {
+    if (!isAppUrl(event.senderFrame?.url || '')) return { ok: false, error: 'forbidden' };
+    if (googleLogin) googleLogin.cancel();
+    const login = startGoogleLogin({ appOrigin: APP_ORIGIN, lang: String(lang || ''), openExternal: (url) => shell.openExternal(url) });
+    googleLogin = login;
+    try {
+      const { token } = await login.promise;
+      showWindow(); // человек вернулся из браузера: выводим приложение на передний план
+      return { ok: true, token };
+    } catch (error) {
+      return { ok: false, error: error?.code || 'failed' };
+    } finally {
+      if (googleLogin === login) googleLogin = null;
+    }
+  });
+  ipcMain.on('socialka:google-cancel', (event) => {
+    if (isAppUrl(event.senderFrame?.url || '') && googleLogin) googleLogin.cancel();
+  });
   ipcMain.handle('socialka:get-info', () => ({ version: app.getVersion(), electron: process.versions.electron, url: APP_URL }));
 
   app.whenReady().then(() => {
@@ -286,6 +307,6 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('before-quit', () => { isQuitting = true; });
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); if (googleLogin) googleLogin.cancel(); });
   app.on('window-all-closed', () => { if (isQuitting || !settings.closeToTray) app.quit(); });
 }

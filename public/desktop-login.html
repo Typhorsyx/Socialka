@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Socialka</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .dl-wrap { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+    .dl-card { width: 100%; max-width: 380px; padding: 26px 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--glass); text-align: center; }
+    .dl-card h1 { margin: 0 0 8px; font-size: 22px; }
+    .dl-card p { margin: 0 0 16px; color: var(--text-soft); font-size: 15px; line-height: 1.5; }
+    .dl-status { min-height: 22px; margin: 14px 0 0; font-size: 14px; color: #ffb4b4; }
+    .dl-status.ok { color: var(--text-soft); }
+  </style>
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"><span></span><span></span><span></span></div>
+  <main class="dl-wrap">
+    <section class="dl-card">
+      <h1 data-i18n>Sign in to Socialka</h1>
+      <p id="dl-intro" data-i18n>You are signing in to the Socialka app on your computer. Continue with Google here, then return to the app.</p>
+      <button id="dl-google" class="google-button" type="button" disabled><svg class="google-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.3 0 20 0 24s.9 7.7 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg><span data-i18n>Continue with Google</span></button>
+      <p id="dl-status" class="dl-status" role="status"></p>
+    </section>
+  </main>
+  <script src="/i18n.js" defer></script>
+  <script src="/desktop-login.js" defer></script>
+</body>
+</html>
