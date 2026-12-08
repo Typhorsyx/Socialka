@@ -372,7 +372,8 @@ const I18N_DICTIONARY = {
     'The pop-up was blocked. Allow pop-ups for this site and try again.': 'Спливаюче вікно заблоковано. Дозвольте вікна для цього сайту й спробуйте ще раз.',
     'This email is already registered with another sign-in method.': 'Ця пошта вже зареєстрована іншим способом входу.',
     'This site is not allowed for Google sign-in yet.': 'Цьому сайту ще не дозволено вхід через Google.',
-    'Google sign-in is not enabled yet.': 'Вхід через Google ще не ввімкнено.'
+    'Google sign-in is not enabled yet.': 'Вхід через Google ще не ввімкнено.',
+    'Google sign-in did not work. Try again.': 'Вхід через Google не вдався. Спробуйте ще раз.'
   },
   ru: {
     'Friends': 'Друзья',
@@ -720,7 +721,8 @@ const I18N_DICTIONARY = {
     'The pop-up was blocked. Allow pop-ups for this site and try again.': 'Всплывающее окно заблокировано. Разрешите окна для этого сайта и попробуйте ещё раз.',
     'This email is already registered with another sign-in method.': 'Эта почта уже зарегистрирована другим способом входа.',
     'This site is not allowed for Google sign-in yet.': 'Этому сайту ещё не разрешён вход через Google.',
-    'Google sign-in is not enabled yet.': 'Вход через Google ещё не включён.'
+    'Google sign-in is not enabled yet.': 'Вход через Google ещё не включён.',
+    'Google sign-in did not work. Try again.': 'Вход через Google не удался. Попробуйте ещё раз.'
   }
 };
 

@@ -79,12 +79,16 @@
     'auth/popup-blocked': 'The pop-up was blocked. Allow pop-ups for this site and try again.',
     'auth/account-exists-with-different-credential': 'This email is already registered with another sign-in method.',
     'auth/unauthorized-domain': 'This site is not allowed for Google sign-in yet.',
-    'auth/operation-not-allowed': 'Google sign-in is not enabled yet.'
+    'auth/operation-not-allowed': 'Google sign-in is not enabled yet.',
+    'google-failed': 'Google sign-in did not work. Try again.',
+    'google-no-token': 'Google sign-in did not work. Try again.'
   };
   // Google не пускает во встроенные окна (приложение на Android, Electron, браузеры внутри соцсетей): там кнопку не показываем.
+  // Исключение: в приложении Android вход делает системное окно Google через плагин (этап G2), кнопка есть, если плагин встроен в APK.
+  const nativeGoogle = () => (window.Capacitor?.isNativePlatform?.() ? window.Capacitor?.Plugins?.FirebaseAuthentication || null : null);
   function googleSupported() {
     const agent = navigator.userAgent || '';
-    if (window.Capacitor?.isNativePlatform?.()) return false;
+    if (window.Capacitor?.isNativePlatform?.()) return Boolean(nativeGoogle());
     if (/Electron\//.test(agent) || /; wv\)/.test(agent) || /(FBAN|FBAV|Instagram|Line\/|Snapchat|MicroMessenger)/.test(agent)) return false;
     return true;
   }
@@ -276,6 +280,7 @@
 
   async function signOut() {
     try { await auth.signOut(); } catch { /* уже вышли */ }
+    try { await nativeGoogle()?.signOut(); } catch { /* в приложении Google-вход мог не использоваться */ }
     profile = null;
     writeProfileCache();
     renderCard();
@@ -287,14 +292,27 @@
     setStatus('');
     setBusy(true);
     try {
-      const provider = new window.firebase.auth.GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
       auth.languageCode = getLanguage();
-      await auth.signInWithPopup(provider);
+      const native = nativeGoogle();
+      if (native) {
+        // Приложение Android: системное окно выбора аккаунта Google, плагин отдаёт idToken, дальше входим тем же Firebase, что и в браузере.
+        const result = await native.signInWithGoogle();
+        const idToken = result?.credential?.idToken;
+        if (!idToken) throw { code: 'google-no-token' };
+        await auth.signInWithCredential(window.firebase.auth.GoogleAuthProvider.credential(idToken));
+      } else {
+        const provider = new window.firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await auth.signInWithPopup(provider);
+      }
       await afterAuthChange();
     } catch (error) {
       // Закрыли окно Google сами: это не ошибка.
-      if (error?.code !== 'auth/popup-closed-by-user' && error?.code !== 'auth/cancelled-popup-request') setStatus(errorText(error));
+      const cancelled = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'SIGN_IN_CANCELED', 'SIGN_IN_CANCELLED'].includes(error?.code) || /cancel/i.test(String(error?.message || ''));
+      if (!cancelled) {
+        console.log(`[account] google sign-in failed ${String(error?.code || '')} ${String(error?.message || '').slice(0, 120)}`);
+        setStatus(errorText(error?.code && (AUTH_ERRORS[error.code] || SERVER_ERRORS[error.code]) ? error : { code: 'google-failed' }));
+      }
     }
     setBusy(false);
   }

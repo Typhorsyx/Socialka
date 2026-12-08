@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "117630004084",
+    "project_id": "socialka-8e937",
+    "storage_bucket": "socialka-8e937.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:117630004084:android:e454792cc9f7f69e605a21",
+        "android_client_info": {
+          "package_name": "com.typhorsyx.socialka"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "117630004084-c3b9cqpnd0kbrd7dosdcr9k35ta6ojof.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.typhorsyx.socialka",
+            "certificate_hash": "3be73e322cc81530021fbfec16ef593264909ea8"
+          }
+        },
+        {
+          "client_id": "117630004084-ogve5vpgh0mtmokplovl4769rtbutb1o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBVvzdbfBB2ors1_45MX4p6G00SUGvyT8Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "117630004084-ogve5vpgh0mtmokplovl4769rtbutb1o.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

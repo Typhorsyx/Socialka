@@ -5,6 +5,16 @@
   "server": {
     "url": "https://socialka.onrender.com",
     "cleartext": false,
-    "allowNavigation": ["socialka.onrender.com"]
+    "allowNavigation": [
+      "socialka.onrender.com"
+    ]
+  },
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": [
+        "google.com"
+      ]
+    }
   }
 }
