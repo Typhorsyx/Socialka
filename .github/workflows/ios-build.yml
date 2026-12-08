@@ -1,0 +1,74 @@
+name: Build iOS (unsigned IPA)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Use the newest installed Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Google sign-in (only if GoogleService-Info.plist is in ios-native/)
+        run: |
+          if [ -f ios-native/GoogleService-Info.plist ]; then
+            echo "Google sign-in: ON"
+          else
+            echo "Google sign-in: OFF (no ios-native/GoogleService-Info.plist), removing the plugin from this build"
+            npm pkg delete devDependencies.@capacitor-firebase/authentication
+            rm -f package-lock.json
+          fi
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Add iOS platform
+        run: |
+          rm -rf ios
+          npx cap add ios
+          ls ios/App
+
+      - name: Patch iOS project
+        run: python3 ios-native/apply.py
+
+      - name: App icon
+        run: |
+          ICON=$(find ios/App/App/Assets.xcassets/AppIcon.appiconset -name '*.png' | head -1)
+          if [ -n "$ICON" ]; then sips -z 1024 1024 public/icons/icon-512.png --out "$ICON"; else echo "no icon slot found, skipping"; fi
+
+      - name: Sync
+        run: npx cap sync ios
+
+      - name: Build (no signing)
+        run: |
+          cd ios/App
+          if [ -d App.xcworkspace ]; then TARGET="-workspace App.xcworkspace"; else TARGET="-project App.xcodeproj"; fi
+          xcodebuild $TARGET -scheme App -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 60
+
+      - name: Package IPA
+        run: |
+          APP=$(find ios/App/build/Build/Products -name 'App.app' -maxdepth 2 | head -1)
+          test -n "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          if [ -f ios-native/GoogleService-Info.plist ]; then cp ios-native/GoogleService-Info.plist out/Payload/App.app/GoogleService-Info.plist; fi
+          (cd out && zip -qry Socialka-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Socialka-ios-ipa
+          path: out/Socialka-unsigned.ipa
