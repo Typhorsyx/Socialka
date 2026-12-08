@@ -396,3 +396,17 @@ summary:active { background: rgba(255, 255, 255, .06); }
 #friends-status.ok { color: var(--ok); }
 .friends-search-results:empty { display: none; }
 .friends-search + .friends-list:not(:empty) { margin-bottom: 12px; }
+
+/* Приглашения в комнату (A3) */
+.invite-friend { grid-column: 1 / -1; }
+.invite-friend[hidden] { display: none; }
+.invite-toasts { position: fixed; z-index: 30; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+.invite-toasts:empty { display: none; }
+.invite-toast { pointer-events: auto; width: min(100%, 420px); display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 20px; background: rgba(28, 26, 69, .97); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+.invite-toast strong { font-size: 15px; overflow-wrap: anywhere; }
+.invite-toast small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.invite-toast-actions { display: flex; gap: 8px; }
+.invite-toast-actions .small-action { flex: 1; min-height: 42px; }
+.invite-toast-actions .accept { background: var(--accent-grad); border: 0; color: #17143a; font-weight: 700; }
+.invite-toast-actions .accept:disabled { opacity: .5; }
+.invite-toast-hint { color: var(--warn); font-size: 12px; }

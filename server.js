@@ -254,7 +254,19 @@ const accounts = setupAccounts(app, express);
 
 // Два WebSocket на одном порту: комнаты (путь /) и аккаунт с друзьями (путь /ws/account, только если аккаунты включены).
 const accountWss = new WebSocket.Server({ noServer: true });
-const friendHub = accounts ? createFriendHub({ db: accounts.db, accounts }) : null;
+// Приглашения в комнату (A3): хаб спрашивает у сервера комнат, есть ли у clientId живое соединение в комнате.
+function roomMemberForInvite(rawCode, clientId) {
+  if (typeof rawCode !== 'string' || typeof clientId !== 'string') return null;
+  const room = rooms.get(normalizeRoomCode(rawCode));
+  const member = room ? memberByClientId(room, clientId) : null;
+  if (!room || !member || member.socket?.readyState !== WebSocket.OPEN) return null;
+  return { code: room.code, name: room.name, hasPassword: Boolean(room.password), locked: room.locked, full: room.members.size >= room.maxParticipants };
+}
+const friendHub = accounts ? createFriendHub({
+  db: accounts.db,
+  accounts,
+  rooms: { member: roomMemberForInvite, exists: (code) => rooms.has(normalizeRoomCode(String(code))) }
+}) : null;
 accountWss.on('connection', (socket) => {
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; });
@@ -304,6 +316,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   }
   if (room.members.size === 0) {
     rooms.delete(room.code);
+    friendHub?.roomClosed(room.code);
     return;
   }
   musicOnMemberGone(room, member, reason);

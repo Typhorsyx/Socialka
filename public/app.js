@@ -1745,6 +1745,7 @@ async function handleSignal(message) {
     roomSettings = message.settings || roomSettings;
     updateRoomHeading();
     localPeerId = message.peerId;
+    window.dispatchEvent(new CustomEvent('socialka-room'));
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId || localPeerId;
     const existingPeers = Array.isArray(message.peers) ? message.peers : [];
     const preserveParticipants = isReconnect && hadConnectedAudio;
@@ -2062,6 +2063,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
   localStream = null;
   roomCode = '';
+  window.dispatchEvent(new CustomEvent('socialka-room'));
   audioLost = false;
   statsLine.textContent = '';
   dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
@@ -2248,6 +2250,20 @@ showCreateFormButton.addEventListener('click', () => {
   showJoinFormButton.setAttribute('aria-pressed', 'false');
   showCreateFormButton.setAttribute('aria-pressed', 'true');
 });
+// Доступ для окна «Друзья» (приглашения в комнату): где я сейчас и как войти по коду.
+window.SocialkaRoom = {
+  clientId,
+  code: () => (localPeerId && roomCode && !callScreen.hidden ? roomCode : ''),
+  busy: () => !callScreen.hidden || joinButton.disabled || createButton.disabled,
+  join(code) {
+    if (!code || !callScreen.hidden || joinButton.disabled || createButton.disabled) return false;
+    roomInput.value = String(code).toUpperCase();
+    showJoinFormButton.click();
+    if (typeof joinForm.requestSubmit === 'function') joinForm.requestSubmit();
+    else joinForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return true;
+  }
+};
 roomInput.addEventListener('input', () => { void lookupRoom(roomInput.value); });
 roomInput.addEventListener('blur', () => { void lookupRoom(roomInput.value); });
 

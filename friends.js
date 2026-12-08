@@ -8,6 +8,11 @@ const { createLimiter } = require('./accounts');
 
 const MAX_FRIENDSHIPS = 200;
 const NICK_CACHE_MS = 60000;
+const INVITE_TTL_MS = 10 * 60 * 1000; // приглашение живёт 10 минут
+const INVITE_COOLDOWN_MS = 20000; // одному и тому же другу не чаще раза в 20 секунд
+const INVITE_MAX_PER_MINUTE = 10; // всего приглашений в минуту от одного человека
+const INVITE_MAX_PENDING = 5; // сколько неотвеченных приглашений может висеть у одного человека
+const INVITE_SWEEP_MS = 15000;
 
 class HubError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -15,10 +20,17 @@ class HubError extends Error {
 
 const pairId = (a, b) => [a, b].sort().join('_');
 
-function createFriendHub({ db, accounts, now = Date.now }) {
+// rooms: { member(code, clientId) -> { code, name, hasPassword, locked, full } | null, exists(code) -> bool }.
+// member() возвращает данные, только если у clientId сейчас есть живое соединение в этой комнате:
+// clientId известен лишь самой вкладке и другим участникам не рассылается, так что это и есть доказательство, что человек в комнате.
+function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
   const sockets = new Map(); // uid -> Set<socket>
   const idsCache = new Map(); // uid -> Set<uid друзей>, нужен для рассылки онлайн-статуса
   const nickCache = new Map(); // uid -> { nick, at }
+  const invites = new Map(); // id -> приглашение
+  const lastInvite = new Map(); // 'от>кому' -> время последнего приглашения
+  const inviteAllow = createLimiter(INVITE_MAX_PER_MINUTE, 60000, now);
+  let inviteSeq = 0;
 
   function send(socket, message) {
     try { if (socket.readyState === undefined || socket.readyState === 1) socket.send(JSON.stringify(message)); } catch { /* сокет закрылся */ }
@@ -128,7 +140,86 @@ function createFriendHub({ db, accounts, now = Date.now }) {
   const accept = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }));
   const decline = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.delete(ref));
   const cancel = (uid, target) => change(uid, target, (row) => row.status === 'pending' && row.from === uid, (tx, ref) => tx.delete(ref));
-  const remove = (uid, other) => change(uid, other, (row) => row.status === 'accepted', (tx, ref) => tx.delete(ref));
+  const remove = async (uid, other) => {
+    await change(uid, other, (row) => row.status === 'accepted', (tx, ref) => tx.delete(ref));
+    dropInvites((invite) => (invite.from === uid && invite.to === other) || (invite.from === other && invite.to === uid), 'unfriended');
+  };
+
+  // ---------- приглашения в комнату ----------
+  const publicInvite = (invite) => ({
+    id: invite.id, from: invite.from, nick: invite.nick, roomCode: invite.roomCode, roomName: invite.roomName,
+    hasPassword: invite.hasPassword, expiresInMs: Math.max(0, invite.expiresAt - now())
+  });
+
+  function dropInvite(invite, reason) {
+    if (!invites.delete(invite.id)) return;
+    sendUid(invite.to, { type: 'invite-cancel', id: invite.id, reason });
+  }
+  function dropInvites(predicate, reason) {
+    for (const invite of [...invites.values()]) if (predicate(invite)) dropInvite(invite, reason);
+  }
+  const invitesFor = (uid) => [...invites.values()].filter((invite) => invite.to === uid && invite.expiresAt > now());
+
+  // Убирает просроченные приглашения и приглашения в комнаты, которых уже нет.
+  function sweepInvites() {
+    const time = now();
+    for (const invite of [...invites.values()]) {
+      if (invite.expiresAt <= time) dropInvite(invite, 'expired');
+      else if (rooms && !rooms.exists(invite.roomCode)) dropInvite(invite, 'closed');
+    }
+    for (const [key, at] of lastInvite) if (time - at >= INVITE_COOLDOWN_MS) lastInvite.delete(key);
+  }
+  const sweepTimer = setInterval(sweepInvites, INVITE_SWEEP_MS);
+  sweepTimer.unref?.();
+
+  // Комната закрыта (в ней никого не осталось): приглашения в неё больше не нужны.
+  function roomClosed(code) { dropInvites((invite) => invite.roomCode === code, 'closed'); }
+
+  async function sendInvite(uid, target, roomCode, clientId) {
+    if (!rooms) throw new HubError('invalid');
+    if (typeof target !== 'string' || !target || target === uid) throw new HubError('invalid');
+    if (typeof roomCode !== 'string' || !roomCode.trim() || roomCode.length > 64) throw new HubError('invalid');
+    if (typeof clientId !== 'string' || !clientId || clientId.length > 128) throw new HubError('invalid');
+    if (!inviteAllow(uid)) throw new HubError('rate-limit');
+    const roomError = (info) => {
+      if (!info) return new HubError('not-in-room');
+      if (info.locked) return new HubError('room-locked');
+      if (info.full) return new HubError('room-full');
+      return null;
+    };
+    const early = roomError(rooms.member(roomCode, clientId));
+    if (early) throw early;
+    const pair = await db.collection('friendships').doc(pairId(uid, target)).get();
+    if (!pair.exists || pair.data().status !== 'accepted') throw new HubError('not-friends');
+    if (!isOnline(target)) throw new HubError('friend-offline');
+    const nick = await nickOf(uid);
+    if (!nick) throw new HubError('profile-incomplete');
+    // Всё, что дальше, выполняется без пауз: состояние комнаты проверяем заново, пока шли запросы к базе.
+    const info = rooms.member(roomCode, clientId);
+    const late = roomError(info);
+    if (late) throw late;
+    if (!isOnline(target)) throw new HubError('friend-offline');
+    const key = `${uid}>${target}`;
+    const last = lastInvite.get(key);
+    if (last !== undefined && now() - last < INVITE_COOLDOWN_MS) throw new HubError('invite-cooldown');
+    dropInvites((invite) => invite.from === uid && invite.to === target, 'replaced');
+    if (invitesFor(target).length >= INVITE_MAX_PENDING) throw new HubError('friend-busy');
+    inviteSeq += 1;
+    const invite = {
+      id: `${now().toString(36)}${inviteSeq.toString(36)}`, from: uid, to: target, nick,
+      roomCode: info.code, roomName: info.name, hasPassword: Boolean(info.hasPassword), expiresAt: now() + INVITE_TTL_MS
+    };
+    invites.set(invite.id, invite);
+    lastInvite.set(key, now());
+    sendUid(target, { type: 'invite', invite: publicInvite(invite) });
+    return 'sent';
+  }
+
+  function declineInvite(uid, id) {
+    const invite = typeof id === 'string' ? invites.get(id) : null;
+    if (!invite || invite.to !== uid) throw new HubError('not-found');
+    dropInvite(invite, 'declined');
+  }
 
   // ---------- соединение ----------
   function handleConnection(socket) {
@@ -153,6 +244,8 @@ function createFriendHub({ db, accounts, now = Date.now }) {
         if (first) broadcastPresence(uid, true);
         send(socket, { type: 'auth-ok', uid, nick: profile.nick });
         send(socket, { type: 'friends', ...state });
+        const pending = invitesFor(uid);
+        if (pending.length) send(socket, { type: 'invites', invites: pending.map(publicInvite) });
       } catch (error) {
         send(socket, { type: 'auth-error', code: error.code || 'server-error' });
       }
@@ -176,6 +269,8 @@ function createFriendHub({ db, accounts, now = Date.now }) {
         else if (message.type === 'friend-decline') await decline(uid, message.uid);
         else if (message.type === 'friend-cancel') await cancel(uid, message.uid);
         else if (message.type === 'friend-remove') await remove(uid, message.uid);
+        else if (message.type === 'invite-send') send(socket, { type: 'invite-result', uid: message.uid, result: await sendInvite(uid, message.uid, message.roomCode, message.clientId) });
+        else if (message.type === 'invite-decline') declineInvite(uid, message.id);
         else send(socket, { type: 'error', code: 'invalid', ref: message.type });
       } catch (error) {
         if (!(error instanceof HubError)) console.log(`[friends] ${message.type} failed ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 120)}`);
@@ -191,7 +286,9 @@ function createFriendHub({ db, accounts, now = Date.now }) {
     });
   }
 
-  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState };
+  function close() { clearInterval(sweepTimer); }
+
+  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState, sendInvite, declineInvite, sweepInvites, roomClosed, close };
 }
 
 module.exports = { createFriendHub, HubError, pairId };
