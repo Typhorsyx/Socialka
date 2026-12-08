@@ -410,3 +410,12 @@ summary:active { background: rgba(255, 255, 255, .06); }
 .invite-toast-actions .accept { background: var(--accent-grad); border: 0; color: #17143a; font-weight: 700; }
 .invite-toast-actions .accept:disabled { opacity: .5; }
 .invite-toast-hint { color: var(--warn); font-size: 12px; }
+
+/* Вход через Google (G1) */
+.google-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; margin: 0 0 6px; padding: 0 16px; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: #1f1f2e; font-size: 15px; font-weight: 650; cursor: pointer; }
+.google-button[hidden] { display: none; }
+.google-button:disabled { opacity: .6; cursor: default; }
+.google-logo { flex: none; width: 20px; height: 20px; }
+.account-divider { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
+.account-divider[hidden] { display: none; }
+.account-divider::before, .account-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }

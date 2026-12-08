@@ -1,5 +1,5 @@
 // Аккаунты (этап A1): вход по почте и паролю через Firebase Authentication, подтверждение почты,
-// сброс пароля и никнейм. Профиль хранит сервер (/api/account/*), в Firestore клиент не ходит.
+// сброс пароля и никнейм. Этап G1: вход остаётся между запусками, вход через Google (в браузере). Профиль хранит сервер (/api/account/*), в Firestore клиент не ходит.
 // Если на сервере аккаунты не настроены, карточка входа скрыта и приложение работает как раньше (гостевой режим).
 'use strict';
 
@@ -22,8 +22,10 @@
     passwordField: $('#account-password-field'), passwordInput: $('#account-password-input'), passwordHint: $('#account-password-hint'),
     nickField: $('#account-nick-field'), nickInput: $('#account-nick-input'),
     submit: $('#account-submit'), secondary: $('#account-secondary'), status: $('#account-status'),
-    linkA: $('#account-link-a'), linkB: $('#account-link-b'), displayName: $('#display-name')
+    linkA: $('#account-link-a'), linkB: $('#account-link-b'), displayName: $('#display-name'),
+    google: $('#account-google'), divider: $('#account-divider')
   };
+  const PROFILE_CACHE_KEY = 'socialka-profile-cache';
 
   let auth = null;
   let profile = null; // { email, emailVerified, nick } или null, когда не вошли
@@ -73,8 +75,36 @@
     'auth/weak-password': 'Password is too short (at least 6 characters).',
     'auth/too-many-requests': 'Too many attempts. Try again in a few minutes.',
     'auth/network-request-failed': 'No connection. Check the internet and try again.',
-    'auth/user-disabled': 'This account is disabled.'
+    'auth/user-disabled': 'This account is disabled.',
+    'auth/popup-blocked': 'The pop-up was blocked. Allow pop-ups for this site and try again.',
+    'auth/account-exists-with-different-credential': 'This email is already registered with another sign-in method.',
+    'auth/unauthorized-domain': 'This site is not allowed for Google sign-in yet.',
+    'auth/operation-not-allowed': 'Google sign-in is not enabled yet.'
   };
+  // Google не пускает во встроенные окна (приложение на Android, Electron, браузеры внутри соцсетей): там кнопку не показываем.
+  function googleSupported() {
+    const agent = navigator.userAgent || '';
+    if (window.Capacitor?.isNativePlatform?.()) return false;
+    if (/Electron\//.test(agent) || /; wv\)/.test(agent) || /(FBAN|FBAV|Instagram|Line\/|Snapchat|MicroMessenger)/.test(agent)) return false;
+    return true;
+  }
+  // Последний известный профиль: чтобы при запуске сразу показать ник, не дожидаясь сервера (Render Free просыпается до минуты).
+  function readProfileCache(uid) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PROFILE_CACHE_KEY) || 'null');
+      return saved && saved.uid === uid && typeof saved.nick === 'string' ? saved : null;
+    } catch { return null; }
+  }
+  function writeProfileCache() {
+    try {
+      if (profile?.uid && profile.nick) localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({ uid: profile.uid, nick: profile.nick, email: profile.email || '' }));
+      else if (!profile) localStorage.removeItem(PROFILE_CACHE_KEY);
+    } catch { /* хранилище может быть недоступно */ }
+  }
+  function suggestNick(user) {
+    const base = String(user?.email || '').split('@')[0].replace(/[^\p{L}\p{N}._-]/gu, '').slice(0, 20);
+    return Array.from(base).length >= 3 ? base : '';
+  }
   const SERVER_ERRORS = {
     'nick-invalid': 'Nickname must be 3 to 20 characters: letters, digits, dot, dash or underscore.',
     'nick-reserved': 'This nickname is not available.',
@@ -98,6 +128,7 @@
     busy = value;
     el.submit.disabled = value;
     el.secondary.disabled = value;
+    el.google.disabled = value;
   }
 
   // ---------- карточка на главном экране ----------
@@ -106,7 +137,7 @@
     el.guestRow.hidden = Boolean(profile);
     el.userRow.hidden = !profile;
     if (!profile) return;
-    const shown = profile.nick || (profile.emailVerified ? t('Choose a nickname') : t('Confirm your email'));
+    const shown = profile.nick || (profile.loading ? '…' : profile.emailVerified ? t('Choose a nickname') : t('Confirm your email'));
     el.nick.textContent = shown;
     el.email.textContent = profile.email || '';
     el.avatar.textContent = (profile.nick || profile.email || '?').trim().charAt(0).toUpperCase();
@@ -125,6 +156,7 @@
     try {
       const data = await api('GET', '/me');
       profile = { uid: user.uid, email: data.email || user.email, emailVerified: true, nick: data.nick || null };
+      writeProfileCache();
     } catch (error) {
       // Нет связи с сервером: показываем, что вошли, но ник пока неизвестен.
       profile = { uid: user.uid, email: user.email, emailVerified: true, nick: profile?.nick || null };
@@ -136,7 +168,7 @@
   // ---------- экран входа (sheet) ----------
   function setVisible(element, visible) { element.hidden = !visible; }
 
-  function configure({ title, intro, email, password, passwordNew, nick, submit, secondary, linkA, linkB }) {
+  function configure({ title, intro, email, password, passwordNew, nick, submit, secondary, linkA, linkB, google }) {
     el.title.textContent = t(title);
     el.intro.textContent = intro || '';
     setVisible(el.intro, Boolean(intro));
@@ -144,6 +176,10 @@
     setVisible(el.passwordField, Boolean(password));
     setVisible(el.passwordHint, Boolean(passwordNew));
     el.passwordInput.autocomplete = passwordNew ? 'new-password' : 'current-password';
+    el.emailInput.autocomplete = passwordNew ? 'email' : 'username'; // менеджер паролей подставит сохранённые данные
+    const showGoogle = Boolean(google) && googleSupported();
+    setVisible(el.google, showGoogle);
+    setVisible(el.divider, showGoogle);
     setVisible(el.nickField, Boolean(nick));
     setVisible(el.submit, Boolean(submit));
     el.submit.textContent = submit ? t(submit) : '';
@@ -162,10 +198,10 @@
     if (!keepStatus) setStatus('');
     const email = profile?.email || el.emailInput.value.trim();
     if (name === 'signin') {
-      configure({ title: 'Sign in', email: true, password: true, submit: 'Sign in',
+      configure({ title: 'Sign in', email: true, password: true, submit: 'Sign in', google: true,
         linkA: { label: 'Forgot password?', run: () => showView('reset') }, linkB: { label: 'No account yet? Create one', run: () => showView('register') } });
     } else if (name === 'register') {
-      configure({ title: 'Create account', email: true, password: true, passwordNew: true, submit: 'Create account',
+      configure({ title: 'Create account', email: true, password: true, passwordNew: true, submit: 'Create account', google: true,
         linkA: { label: 'Already have an account? Sign in', run: () => showView('signin') } });
     } else if (name === 'reset') {
       configure({ title: 'Reset password', intro: t('Enter your email and we will send a link to set a new password.'), email: true, submit: 'Send link',
@@ -176,7 +212,7 @@
     } else if (name === 'nick') {
       configure({ title: 'Choose a nickname', intro: t('Friends will find you by it. 3 to 20 characters: letters, digits, dot, dash, underscore.'), nick: true, submit: 'Save',
         linkA: nickEditing ? { label: 'Back', run: () => { nickEditing = false; showView('profile'); } } : { label: 'Sign out', run: signOut } });
-      if (!el.nickInput.value) el.nickInput.value = profile?.nick || '';
+      if (!el.nickInput.value) el.nickInput.value = profile?.nick || suggestNick(auth?.currentUser);
     } else if (name === 'profile') {
       configure({ title: 'Your account', intro: `${profile?.nick || ''} · ${profile?.email || ''}`, secondary: { label: 'Change nickname', run: () => { nickEditing = true; el.nickInput.value = profile?.nick || ''; showView('nick'); } },
         linkA: { label: 'Sign out', run: signOut } });
@@ -241,8 +277,26 @@
   async function signOut() {
     try { await auth.signOut(); } catch { /* уже вышли */ }
     profile = null;
+    writeProfileCache();
     renderCard();
     closeSheet();
+  }
+
+  async function signInWithGoogle() {
+    if (busy || !auth) return;
+    setStatus('');
+    setBusy(true);
+    try {
+      const provider = new window.firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      auth.languageCode = getLanguage();
+      await auth.signInWithPopup(provider);
+      await afterAuthChange();
+    } catch (error) {
+      // Закрыли окно Google сами: это не ошибка.
+      if (error?.code !== 'auth/popup-closed-by-user' && error?.code !== 'auth/cancelled-popup-request') setStatus(errorText(error));
+    }
+    setBusy(false);
   }
 
   async function submit(event) {
@@ -301,15 +355,17 @@
       auth = window.firebase.auth();
     } catch { return; }
     auth.languageCode = getLanguage();
+    // Вход запоминается на устройстве (в Firebase это поведение по умолчанию; задаём явно). Выйти можно кнопкой «Выйти».
+    try { await auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL); } catch { /* без хранилища вход будет только на время сессии */ }
     onLanguageChange((language) => {
       auth.languageCode = language;
       renderCard();
       if (!el.sheet.hidden) showView(view);
     });
     window.SocialkaAccount = { profile: () => profile, getToken: (force) => auth.currentUser.getIdToken(Boolean(force)) };
-    card.hidden = false;
     el.openSignin.addEventListener('click', () => openSheet('signin'));
     el.openProfile.addEventListener('click', () => openSheet());
+    el.google.addEventListener('click', signInWithGoogle);
     el.form.addEventListener('submit', submit);
     for (const target of document.querySelectorAll('[data-close-account]')) target.addEventListener('click', closeSheet);
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.sheet.hidden) closeSheet(); });
@@ -317,7 +373,22 @@
     const recheck = () => { if (!el.sheet.hidden && view === 'verify') checkVerified(true); };
     window.addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
-    auth.onAuthStateChanged(async () => { await loadProfile(); renderCard(); });
+    // Карточка появляется, когда известно, вошли мы или нет: без мигания кнопки «Войти» при запуске уже вошедшего.
+    let firstState = true;
+    auth.onAuthStateChanged(async (user) => {
+      if (firstState) {
+        firstState = false;
+        if (user) {
+          const cached = readProfileCache(user.uid);
+          profile = { uid: user.uid, email: cached?.email || user.email, emailVerified: user.emailVerified, nick: cached?.nick || null, loading: true };
+          if (!user.emailVerified) profile.loading = false;
+        }
+        renderCard();
+        card.hidden = false;
+      }
+      await loadProfile();
+      renderCard();
+    });
   }
 
   init();

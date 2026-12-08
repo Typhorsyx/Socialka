@@ -366,7 +366,13 @@ const I18N_DICTIONARY = {
     'You invited this friend a moment ago. Wait a bit.': 'Ви щойно запрошували цього друга. Зачекайте трохи.',
     'The room is locked, nobody can join.': 'Кімната заблокована, приєднатися не можна.',
     'The room is full.': 'Кімната заповнена.',
-    'This friend has too many pending invitations.': 'У цього друга забагато непрочитаних запрошень.'
+    'This friend has too many pending invitations.': 'У цього друга забагато непрочитаних запрошень.',
+    'Continue with Google': 'Продовжити з Google',
+    'or': 'або',
+    'The pop-up was blocked. Allow pop-ups for this site and try again.': 'Спливаюче вікно заблоковано. Дозвольте вікна для цього сайту й спробуйте ще раз.',
+    'This email is already registered with another sign-in method.': 'Ця пошта вже зареєстрована іншим способом входу.',
+    'This site is not allowed for Google sign-in yet.': 'Цьому сайту ще не дозволено вхід через Google.',
+    'Google sign-in is not enabled yet.': 'Вхід через Google ще не ввімкнено.'
   },
   ru: {
     'Friends': 'Друзья',
@@ -708,7 +714,13 @@ const I18N_DICTIONARY = {
     'The room is locked, nobody can join.': 'Комната закрыта, войти нельзя.',
     'The room is full.': 'Комната заполнена.',
     'This friend has too many pending invitations.': 'У этого друга слишком много неотвеченных приглашений.',
-    'Send': 'Отправить'
+    'Send': 'Отправить',
+    'Continue with Google': 'Продолжить с Google',
+    'or': 'или',
+    'The pop-up was blocked. Allow pop-ups for this site and try again.': 'Всплывающее окно заблокировано. Разрешите окна для этого сайта и попробуйте ещё раз.',
+    'This email is already registered with another sign-in method.': 'Эта почта уже зарегистрирована другим способом входа.',
+    'This site is not allowed for Google sign-in yet.': 'Этому сайту ещё не разрешён вход через Google.',
+    'Google sign-in is not enabled yet.': 'Вход через Google ещё не включён.'
   }
 };
 
