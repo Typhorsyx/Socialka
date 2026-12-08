@@ -18,6 +18,7 @@
   <script src="/music.js" defer></script>
   <script src="/chat.js" defer></script>
   <script src="/account.js" defer></script>
+  <script src="/friends.js" defer></script>
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -49,6 +50,7 @@
           <span id="account-avatar" class="account-avatar" aria-hidden="true"></span>
           <div class="account-who"><strong id="account-nick"></strong><small id="account-email"></small></div>
           <button id="account-open-profile" class="small-action account-button" type="button" data-i18n>Account</button>
+          <button id="friends-open" class="secondary-button friends-open" type="button" hidden><span data-i18n>Friends</span> <span id="friends-badge" class="friends-badge" hidden></span></button>
         </div>
       </div>
       <label for="display-name" data-i18n>Your name</label>
@@ -310,6 +312,26 @@
               <button id="account-link-b" class="link-button" type="button" hidden></button>
             </div>
           </form>
+        </div>
+      </section>
+    </div>
+    <div id="friends-sheet" class="settings-overlay" hidden>
+      <div class="settings-backdrop" data-close-friends></div>
+      <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="friends-title">
+        <div class="settings-heading">
+          <h2 id="friends-title" data-i18n>Friends</h2>
+          <button id="friends-close" class="settings-close" type="button" aria-label="Close" data-close-friends data-i18n-attr="aria-label">×</button>
+        </div>
+        <div class="settings-scroll">
+          <form id="friends-search-form" class="friends-search" novalidate>
+            <input id="friends-search-input" type="text" maxlength="254" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search by nickname or email" aria-label="Search by nickname or email" data-i18n-attr="placeholder,aria-label">
+            <button class="small-action friends-find" type="submit" data-i18n>Find</button>
+          </form>
+          <div id="friends-search-results" class="friends-list"></div>
+          <p id="friends-status" class="settings-status" role="status" aria-live="polite"></p>
+          <section id="friends-incoming-group" class="settings-group" hidden><h3 data-i18n>Requests</h3><div id="friends-incoming" class="friends-list"></div></section>
+          <section class="settings-group"><h3 data-i18n>Friends</h3><div id="friends-list" class="friends-list"></div><p id="friends-empty" class="settings-hint" data-i18n>You have no friends yet. Find someone by nickname or email.</p></section>
+          <section id="friends-outgoing-group" class="settings-group" hidden><h3 data-i18n>Sent requests</h3><div id="friends-outgoing" class="friends-list"></div></section>
         </div>
       </section>
     </div>

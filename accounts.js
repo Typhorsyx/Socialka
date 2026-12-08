@@ -135,38 +135,8 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
   return { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick };
 }
 
-// firebase-admin 12+ даёт модульный API (firebase-admin/app, /auth, /firestore); старый admin.credential в 14-й версии убран.
-// Сначала пробуем модульный API, затем старый (для старых версий пакета). Загрузчик можно подменить в тестах.
-function loadFirebase() {
-  let modular = null;
-  try {
-    const app = require('firebase-admin/app');
-    const auth = require('firebase-admin/auth');
-    const firestore = require('firebase-admin/firestore');
-    modular = { app, auth, firestore };
-  } catch (error) {
-    if (error && error.code !== 'MODULE_NOT_FOUND') throw error;
-  }
-  if (modular && typeof modular.app.cert === 'function' && typeof modular.app.initializeApp === 'function') {
-    return {
-      init: (serviceAccount) => {
-        const app = modular.app.initializeApp({ credential: modular.app.cert(serviceAccount) });
-        return { auth: modular.auth.getAuth(app), db: modular.firestore.getFirestore(app) };
-      },
-    };
-  }
-  const admin = require('firebase-admin');
-  if (!admin.credential || typeof admin.credential.cert !== 'function') throw new Error('unsupported firebase-admin version');
-  return {
-    init: (serviceAccount) => {
-      admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-      return { auth: admin.auth(), db: admin.firestore() };
-    },
-  };
-}
-
 // Подключает аккаунты к express-приложению. Без настроек отдаёт {enabled:false}, остальное приложение не трогает.
-function setupAccounts(app, express, env = process.env, loader = loadFirebase) {
+function setupAccounts(app, express, env = process.env) {
   const serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
   const webConfig = parseWebConfig(env.FIREBASE_WEB_CONFIG);
   const disable = (reason) => {
@@ -175,15 +145,12 @@ function setupAccounts(app, express, env = process.env, loader = loadFirebase) {
     return null;
   };
   if (!serviceAccount || !webConfig) return disable('set FIREBASE_SERVICE_ACCOUNT and FIREBASE_WEB_CONFIG');
-  let firebase;
-  try { firebase = loader(); }
-  catch (error) {
-    if (error && error.code === 'MODULE_NOT_FOUND') return disable('firebase-admin is not installed (npm install firebase-admin)');
-    return disable(`load failed: ${String(error && error.message).slice(0, 160)}`);
-  }
+  let admin;
+  try { admin = require('firebase-admin'); }
+  catch { return disable('firebase-admin is not installed (npm install firebase-admin)'); }
   try {
-    const { auth, db } = firebase.init(serviceAccount);
-    const accounts = createAccounts({ auth, db, webConfig });
+    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    const accounts = createAccounts({ auth: admin.auth(), db: admin.firestore(), webConfig });
     accounts.register(app, express);
     console.log(`[account] enabled, project ${webConfig.projectId}`);
     return accounts;

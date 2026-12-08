@@ -1,5 +1,5 @@
 // Bumped for the Stage 8b music queue and Stage 9 chat.
-const CACHE_VERSION = 'socialka-stage-a1-accounts';
+const CACHE_VERSION = 'socialka-stage-a2-friends';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

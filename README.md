@@ -92,3 +92,7 @@ Optional sign-in by email: Firebase Authentication keeps the email and password,
 - `FIREBASE_WEB_CONFIG`: the web app config from the Firebase console (the `firebaseConfig` object, JSON or as copied).
 
 Needs `npm install firebase-admin`. Tests: `node --test test/accounts.test.js`.
+
+## Friends (stage A2)
+
+Signed-in users with a nickname get a **Friends** button on the start screen. Search is exact (a nickname, or the full email address), and the result shows only the nickname. Friend requests can be accepted, declined or cancelled, and friends can be removed. A friend request in the other direction accepts automatically. The lists and the online status update live: the client keeps a WebSocket to `/ws/account` (only open while signed in), the server checks the Firebase token and stores one `friendships` document per pair in Firestore. Limits: 200 friendships/requests per person, 40 actions per minute. Tests: `node --test test/friends.test.js`.

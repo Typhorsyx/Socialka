@@ -1,0 +1,197 @@
+'use strict';
+
+// Друзья (этап A2). Состояние дружбы хранится в Firestore (коллекция friendships, документ на пару людей),
+// клиент в базу не ходит: он держит постоянный WebSocket /ws/account, а сервер проверяет Firebase-токен,
+// выполняет действия, ведёт онлайн-статус и сразу присылает обновлённые списки обоим участникам.
+
+const { createLimiter } = require('./accounts');
+
+const MAX_FRIENDSHIPS = 200;
+const NICK_CACHE_MS = 60000;
+
+class HubError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+
+const pairId = (a, b) => [a, b].sort().join('_');
+
+function createFriendHub({ db, accounts, now = Date.now }) {
+  const sockets = new Map(); // uid -> Set<socket>
+  const idsCache = new Map(); // uid -> Set<uid друзей>, нужен для рассылки онлайн-статуса
+  const nickCache = new Map(); // uid -> { nick, at }
+
+  function send(socket, message) {
+    try { if (socket.readyState === undefined || socket.readyState === 1) socket.send(JSON.stringify(message)); } catch { /* сокет закрылся */ }
+  }
+  const isOnline = (uid) => (sockets.get(uid)?.size || 0) > 0;
+  function sendUid(uid, message) { for (const socket of sockets.get(uid) || []) send(socket, message); }
+
+  async function nickOf(uid) {
+    const cached = nickCache.get(uid);
+    if (cached && now() - cached.at < NICK_CACHE_MS) return cached.nick;
+    const snap = await db.collection('users').doc(uid).get();
+    const nick = snap.exists ? snap.data().nick || null : null;
+    nickCache.set(uid, { nick, at: now() });
+    return nick;
+  }
+
+  async function loadState(uid) {
+    const snap = await db.collection('friendships').where('users', 'array-contains', uid).get();
+    const entries = await Promise.all(snap.docs.map(async (doc) => {
+      const row = doc.data();
+      const other = row.users.find((id) => id !== uid);
+      return { row, other, nick: await nickOf(other) };
+    }));
+    const friends = [];
+    const incoming = [];
+    const outgoing = [];
+    const ids = new Set();
+    for (const { row, other, nick } of entries) {
+      if (!nick) continue;
+      if (row.status === 'accepted') { friends.push({ uid: other, nick, online: isOnline(other) }); ids.add(other); }
+      else if (row.from === uid) outgoing.push({ uid: other, nick });
+      else incoming.push({ uid: other, nick });
+    }
+    idsCache.set(uid, ids);
+    friends.sort((a, b) => Number(b.online) - Number(a.online) || a.nick.localeCompare(b.nick));
+    return { friends, incoming, outgoing };
+  }
+
+  async function pushState(uid) {
+    if (!isOnline(uid)) return;
+    try { sendUid(uid, { type: 'friends', ...(await loadState(uid)) }); } catch (error) { console.log(`[friends] push failed ${String(error.message).slice(0, 100)}`); }
+  }
+
+  function broadcastPresence(uid, online) {
+    for (const friendId of idsCache.get(uid) || []) sendUid(friendId, { type: 'presence', uid, online });
+  }
+
+  // ---------- действия ----------
+  async function search(uid, rawQuery) {
+    const query = String(rawQuery ?? '').trim().slice(0, 254);
+    if (query.length < 3) throw new HubError('query-short');
+    let targetUid = null;
+    if (query.includes('@')) {
+      const snap = await db.collection('users').where('emailLower', '==', query.toLowerCase()).limit(1).get();
+      targetUid = snap.docs[0]?.id || null;
+    } else {
+      const snap = await db.collection('nicks').doc(query.normalize('NFC').toLowerCase()).get();
+      targetUid = snap.exists ? snap.data().uid : null;
+    }
+    if (!targetUid || targetUid === uid) return [];
+    const nick = await nickOf(targetUid);
+    if (!nick) return [];
+    const pair = await db.collection('friendships').doc(pairId(uid, targetUid)).get();
+    let relation = 'none';
+    if (pair.exists) {
+      const row = pair.data();
+      relation = row.status === 'accepted' ? 'friend' : row.from === uid ? 'pending-out' : 'pending-in';
+    }
+    return [{ uid: targetUid, nick, relation }];
+  }
+
+  async function request(uid, target) {
+    if (typeof target !== 'string' || !target) throw new HubError('invalid');
+    if (target === uid) throw new HubError('self');
+    if (!(await nickOf(target))) throw new HubError('user-not-found');
+    const mine = await db.collection('friendships').where('users', 'array-contains', uid).get();
+    if (mine.docs.length >= MAX_FRIENDSHIPS) throw new HubError('friends-limit');
+    let result = 'sent';
+    await db.runTransaction(async (tx) => {
+      result = 'sent';
+      const ref = db.collection('friendships').doc(pairId(uid, target));
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        tx.set(ref, { users: [uid, target].sort(), status: 'pending', from: uid, createdAt: now() });
+      } else {
+        const row = snap.data();
+        if (row.status === 'pending' && row.from === target) { tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }); result = 'accepted'; }
+        else result = row.status === 'accepted' ? 'friend' : 'exists';
+      }
+    });
+    await Promise.all([pushState(uid), pushState(target)]);
+    return result;
+  }
+
+  // Меняет существующую связь, если она в нужном состоянии (иначе not-found).
+  async function change(uid, other, check, apply) {
+    if (typeof other !== 'string' || !other || other === uid) throw new HubError('invalid');
+    await db.runTransaction(async (tx) => {
+      const ref = db.collection('friendships').doc(pairId(uid, other));
+      const snap = await tx.get(ref);
+      if (!snap.exists || !check(snap.data())) throw new HubError('not-found');
+      apply(tx, ref);
+    });
+    await Promise.all([pushState(uid), pushState(other)]);
+  }
+
+  const accept = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }));
+  const decline = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.delete(ref));
+  const cancel = (uid, target) => change(uid, target, (row) => row.status === 'pending' && row.from === uid, (tx, ref) => tx.delete(ref));
+  const remove = (uid, other) => change(uid, other, (row) => row.status === 'accepted', (tx, ref) => tx.delete(ref));
+
+  // ---------- соединение ----------
+  function handleConnection(socket) {
+    let uid = null;
+    let authing = false;
+    const allow = createLimiter(40, 60000, now);
+
+    async function authenticate(message) {
+      if (uid || authing) return;
+      authing = true;
+      try {
+        const user = await accounts.verifyToken(typeof message.token === 'string' ? message.token : '');
+        if (!user.emailVerified) throw new HubError('email-not-verified');
+        const profile = await accounts.getProfile(user);
+        if (!profile.nick) throw new HubError('profile-incomplete');
+        uid = user.uid;
+        nickCache.set(uid, { nick: profile.nick, at: now() });
+        const first = !isOnline(uid);
+        if (!sockets.has(uid)) sockets.set(uid, new Set());
+        sockets.get(uid).add(socket);
+        const state = await loadState(uid);
+        if (first) broadcastPresence(uid, true);
+        send(socket, { type: 'auth-ok', uid, nick: profile.nick });
+        send(socket, { type: 'friends', ...state });
+      } catch (error) {
+        send(socket, { type: 'auth-error', code: error.code || 'server-error' });
+      }
+      authing = false;
+    }
+
+    socket.on('message', async (raw) => {
+      let message;
+      try { message = JSON.parse(raw.toString()); } catch { return; }
+      if (!message || typeof message.type !== 'string') return;
+      if (message.type === 'ping') return send(socket, { type: 'pong' });
+      if (message.type === 'pong') return;
+      if (message.type === 'auth') return authenticate(message);
+      if (!uid) return send(socket, { type: 'error', code: 'not-authed', ref: message.type });
+      if (!allow(uid)) return send(socket, { type: 'error', code: 'rate-limit', ref: message.type });
+      try {
+        if (message.type === 'friends-get') send(socket, { type: 'friends', ...(await loadState(uid)) });
+        else if (message.type === 'friends-search') send(socket, { type: 'search-result', id: message.id, results: await search(uid, message.query) });
+        else if (message.type === 'friend-request') send(socket, { type: 'friend-result', action: 'request', result: await request(uid, message.uid) });
+        else if (message.type === 'friend-accept') await accept(uid, message.uid);
+        else if (message.type === 'friend-decline') await decline(uid, message.uid);
+        else if (message.type === 'friend-cancel') await cancel(uid, message.uid);
+        else if (message.type === 'friend-remove') await remove(uid, message.uid);
+        else send(socket, { type: 'error', code: 'invalid', ref: message.type });
+      } catch (error) {
+        if (!(error instanceof HubError)) console.log(`[friends] ${message.type} failed ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 120)}`);
+        send(socket, { type: 'error', code: error instanceof HubError ? error.code : 'server-error', ref: message.type });
+      }
+    });
+
+    socket.on('close', () => {
+      if (!uid) return;
+      const set = sockets.get(uid);
+      set?.delete(socket);
+      if (set && set.size === 0) { sockets.delete(uid); broadcastPresence(uid, false); }
+    });
+  }
+
+  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState };
+}
+
+module.exports = { createFriendHub, HubError, pairId };

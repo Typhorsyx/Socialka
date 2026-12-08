@@ -4,6 +4,7 @@ const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = requ
 const express = require('express');
 const WebSocket = require('ws');
 const { setupAccounts } = require('./accounts');
+const { createFriendHub } = require('./friends');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -19,7 +20,7 @@ const CHAT_RATE_MAX = 6;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ noServer: true });
 const rooms = new Map();
 
 function sanitizeDisplayName(value) {
@@ -249,7 +250,25 @@ app.get('/api/rooms/:code', (req, res) => {
   if (!room) return res.status(404).json({ error: 'Room not found.' });
   res.json({ roomCode, settings: publicRoomSettings(room) });
 });
-setupAccounts(app, express);
+const accounts = setupAccounts(app, express);
+
+// Два WebSocket на одном порту: комнаты (путь /) и аккаунт с друзьями (путь /ws/account, только если аккаунты включены).
+const accountWss = new WebSocket.Server({ noServer: true });
+const friendHub = accounts ? createFriendHub({ db: accounts.db, accounts }) : null;
+accountWss.on('connection', (socket) => {
+  socket.isAlive = true;
+  socket.on('pong', () => { socket.isAlive = true; });
+  friendHub.handleConnection(socket);
+});
+server.on('upgrade', (req, socket, head) => {
+  let pathname = '/';
+  try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { /* путь по умолчанию */ }
+  if (pathname === '/ws/account') {
+    if (!friendHub) return socket.destroy();
+    return accountWss.handleUpgrade(req, socket, head, (ws) => accountWss.emit('connection', ws, req));
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (_req, res) => res.type('text').send('ok'));
 
@@ -850,7 +869,7 @@ wss.on('connection', (socket) => {
 });
 
 const heartbeatTimer = setInterval(() => {
-  for (const socket of wss.clients) {
+  for (const socket of [...wss.clients, ...accountWss.clients]) {
     if (socket.isAlive === false) {
       console.log(`[ws] terminate heartbeat ${socket.peerId ? String(socket.peerId).slice(0, 12) : 'unjoined'}`);
       socket.terminate();

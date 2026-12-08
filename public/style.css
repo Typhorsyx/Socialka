@@ -373,3 +373,26 @@ summary:active { background: rgba(255, 255, 255, .06); }
 .link-button { min-height: 40px; padding: 0 6px; background: transparent; color: var(--accent); font-size: 13px; font-weight: 600; }
 .link-button[hidden], .account-secondary[hidden] { display: none; }
 #account-status.ok { color: var(--ok); }
+
+/* ---------- friends (stage A2) ---------- */
+#account-user { flex-wrap: wrap; }
+.friends-open { width: 100%; min-height: 44px; font-size: 14px; }
+.friends-open[hidden] { display: none; }
+.friends-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent-grad); color: #17143a; font-size: 12px; font-weight: 800; }
+.friends-badge[hidden] { display: none; }
+.friends-search { display: flex; gap: 8px; margin-bottom: 8px; }
+.friends-search input { flex: 1; min-width: 0; }
+.friends-find { flex: none; min-height: 52px; padding: 0 16px; }
+.friends-list { display: flex; flex-direction: column; gap: 8px; }
+.friends-list:empty { display: none; }
+.friend-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); }
+.friend-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #6d6b94; }
+.friend-dot.online { background: var(--ok); box-shadow: 0 0 10px rgba(154, 233, 210, .5); }
+.friend-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
+.friend-actions { flex: none; display: flex; gap: 6px; }
+.friend-actions .small-action { min-height: 38px; padding: 0 12px; }
+.friend-actions .accept { background: var(--accent-grad); border: 0; color: #17143a; font-weight: 700; }
+.friend-note { color: var(--muted); font-size: 12px; }
+#friends-status.ok { color: var(--ok); }
+.friends-search-results:empty { display: none; }
+.friends-search + .friends-list:not(:empty) { margin-bottom: 12px; }

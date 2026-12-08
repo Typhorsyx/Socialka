@@ -102,6 +102,7 @@
 
   // ---------- карточка на главном экране ----------
   function renderCard() {
+    window.dispatchEvent(new CustomEvent('socialka-account'));
     el.guestRow.hidden = Boolean(profile);
     el.userRow.hidden = !profile;
     if (!profile) return;
@@ -120,13 +121,13 @@
   async function loadProfile() {
     const user = auth.currentUser;
     if (!user) { profile = null; return; }
-    if (!user.emailVerified) { profile = { email: user.email, emailVerified: false, nick: null }; return; }
+    if (!user.emailVerified) { profile = { uid: user.uid, email: user.email, emailVerified: false, nick: null }; return; }
     try {
       const data = await api('GET', '/me');
-      profile = { email: data.email || user.email, emailVerified: true, nick: data.nick || null };
+      profile = { uid: user.uid, email: data.email || user.email, emailVerified: true, nick: data.nick || null };
     } catch (error) {
       // Нет связи с сервером: показываем, что вошли, но ник пока неизвестен.
-      profile = { email: user.email, emailVerified: true, nick: profile?.nick || null };
+      profile = { uid: user.uid, email: user.email, emailVerified: true, nick: profile?.nick || null };
       if (error?.code === 'bad-token') setStatus(errorText(error));
     }
     applyNickToName();
@@ -273,7 +274,7 @@
         await checkVerified(false);
       } else if (view === 'nick') {
         const data = await api('POST', '/nick', { nick: el.nickInput.value });
-        profile = { email: data.email, emailVerified: true, nick: data.nick };
+        profile = { uid: data.uid, email: data.email, emailVerified: true, nick: data.nick };
         nickEditing = false;
         renderCard();
         applyNickToName();
@@ -305,6 +306,7 @@
       renderCard();
       if (!el.sheet.hidden) showView(view);
     });
+    window.SocialkaAccount = { profile: () => profile, getToken: (force) => auth.currentUser.getIdToken(Boolean(force)) };
     card.hidden = false;
     el.openSignin.addEventListener('click', () => openSheet('signin'));
     el.openProfile.addEventListener('click', () => openSheet());
