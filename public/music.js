@@ -232,6 +232,13 @@ function musicRemoveOutput(audio) {
 
 const musicListen = { ctx: null, gain: null, dest: null, el: null, sources: new Map() };
 
+// Android app: Web Audio plays straight to the device. The detour "MediaStreamDestination -> <audio>" puts the music
+// on a second audio clock, which on phones shows up as pitch changes and micro-pauses. Other platforms (and a chosen
+// speaker, which only an <audio> element can target) keep the element path.
+function musicDirectOutput() {
+  try { return isNativeApp() && /android/i.test(navigator.userAgent) && !selectedSpeakerId; } catch { return false; }
+}
+
 function musicDestroyListenGraph() {
   for (const peerId of Array.from(musicListen.sources.keys())) musicRemoveRemote(peerId);
   try { musicListen.gain?.disconnect(); } catch { /* Already disconnected. */ }
@@ -249,12 +256,14 @@ function musicEnsureListenGraph() {
   musicDestroyListenGraph();
   const gain = ctx.createGain();
   gain.gain.value = musicGainFromSlider(musicVolume);
-  const dest = ctx.createMediaStreamDestination();
-  gain.connect(dest);
+  const direct = musicDirectOutput();
+  const dest = direct ? null : ctx.createMediaStreamDestination();
+  gain.connect(direct ? ctx.destination : dest);
   musicListen.ctx = ctx;
   musicListen.gain = gain;
   musicListen.dest = dest;
-  musicListen.el = musicCreateOutput(dest.stream);
+  musicListen.el = direct ? null : musicCreateOutput(dest.stream);
+  logPc(`music listen output=${direct ? 'direct' : 'element'}`);
   return musicListen;
 }
 
@@ -384,12 +393,13 @@ function playerEnsureGraph() {
   const sendDest = ctx.createMediaStreamDestination();
   const monitorGain = ctx.createGain();
   monitorGain.gain.value = musicGainFromSlider(musicVolume);
-  const monitorDest = ctx.createMediaStreamDestination();
+  const directMonitor = musicDirectOutput();
+  const monitorDest = directMonitor ? null : ctx.createMediaStreamDestination();
   source.connect(sendGain);
   sendGain.connect(sendDest);
   source.connect(monitorGain);
-  monitorGain.connect(monitorDest);
-  const monitorEl = musicCreateOutput(monitorDest.stream);
+  monitorGain.connect(directMonitor ? ctx.destination : monitorDest);
+  const monitorEl = directMonitor ? null : musicCreateOutput(monitorDest.stream);
   const track = sendDest.stream.getAudioTracks()[0];
   try { track.contentHint = 'music'; } catch { /* contentHint is optional. */ }
   const graph = { ctx, el, source, sendGain, sendDest, monitorGain, monitorDest, monitorEl, track, objectUrl: '' };
@@ -407,7 +417,7 @@ function playerDestroyGraph() {
   graph.el.removeAttribute('src');
   try { graph.el.load(); } catch { /* Best effort cleanup. */ }
   if (graph.objectUrl) URL.revokeObjectURL(graph.objectUrl);
-  for (const node of [graph.source, graph.sendGain, graph.sendDest, graph.monitorGain, graph.monitorDest]) {
+  for (const node of [graph.source, graph.sendGain, graph.sendDest, graph.monitorGain, graph.monitorDest].filter(Boolean)) {
     try { node.disconnect(); } catch { /* Already disconnected. */ }
   }
   try { graph.track.stop(); } catch { /* Already stopped. */ }

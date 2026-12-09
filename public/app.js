@@ -40,7 +40,8 @@ setInterval(refreshIceServers, 30 * 60 * 1000);
 const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
 // Stage 8a music: a second audio transceiver per peer carries the DJ's music (stereo Opus).
 const MUSIC_BITRATE = 128000;
-const MUSIC_JITTER_MS = 300;
+// Music tolerates a deeper receive buffer: it keeps NetEq from speeding up / slowing down the sound on shaky mobile networks.
+const MUSIC_JITTER_MS = 500;
 // connection -> { mic, music } transceivers. Order matters: both sides create mic first, music second.
 const peerParts = new WeakMap();
 
@@ -673,11 +674,29 @@ function toggleMicrophoneMute() {
   setMicrophoneMuted(!muted);
 }
 
+// Android can suspend the shared AudioContext (audio focus change, notification, call). The music path runs
+// through it, so it is resumed again right away instead of waiting for the next page resume event.
+function onSharedAudioContextState() {
+  const ctx = audioContext;
+  if (!ctx) return;
+  logPc(`audio context state=${ctx.state}`);
+  if (ctx.state !== 'suspended' && ctx.state !== 'interrupted') return;
+  if (!roomCode || manuallyLeaving) return;
+  setTimeout(() => {
+    if (audioContext === ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+  }, 500);
+}
+
 async function resumeSharedAudioContext() {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass) return;
   try {
-    if (!audioContext || audioContext.state === 'closed') audioContext = new AudioContextClass();
+    if (!audioContext || audioContext.state === 'closed') {
+      // 'playback' gives Web Audio a larger output buffer: fewer crackles on phones, and nothing here needs low latency.
+      try { audioContext = new AudioContextClass({ latencyHint: 'playback' }); }
+      catch { audioContext = new AudioContextClass(); }
+      audioContext.addEventListener('statechange', onSharedAudioContextState);
+    }
     if (audioContext.state === 'suspended') await audioContext.resume();
   } catch { /* Speaking indicators are optional if Web Audio is unavailable. */ }
 }
