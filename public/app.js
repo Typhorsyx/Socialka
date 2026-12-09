@@ -2267,6 +2267,12 @@ createForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   setLocalDisplayName();
   joinStatus.textContent = '';
+  const newPassword = createRoomPassword.value.trim();
+  if (newPassword && newPassword.length < 4) {
+    joinStatus.textContent = t('Password must be at least 4 characters.');
+    createRoomPassword.focus();
+    return;
+  }
   createButton.disabled = true;
   startKeepAliveAudio();
   const defaultMode = createDefaultMode.value;
@@ -2358,6 +2364,10 @@ saveRoomSettingsButton.addEventListener('click', () => {
   }
   const password = roomSettingsPassword.value.trim();
   const passwordAction = removeRoomPassword.checked ? 'remove' : (password ? 'set' : 'keep');
+  if (passwordAction === 'set' && password.length < 4) {
+    roomSettingsStatus.textContent = t('Password must be at least 4 characters.');
+    return;
+  }
   send({
     type: 'update-room-settings',
     name: roomSettingsName.value.trim(),

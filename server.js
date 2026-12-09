@@ -11,6 +11,13 @@ const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
 const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_COOLDOWN_MS = 30000;
+const PASSWORD_MIN_LENGTH = 4;
+// Лимит на всю комнату: переподключение его не обнуляет.
+const ROOM_PASSWORD_FAIL_LIMIT = 20;
+const ROOM_PASSWORD_FAIL_WINDOW_MS = 5 * 60 * 1000;
+// Самые большие сообщения: SDP в комнате и токен Firebase в аккаунте.
+const ROOM_MAX_PAYLOAD = 64 * 1024;
+const ACCOUNT_MAX_PAYLOAD = 8 * 1024;
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
@@ -21,7 +28,7 @@ const CHAT_RATE_MAX = 6;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ noServer: true });
+const wss = new WebSocket.Server({ noServer: true, maxPayload: ROOM_MAX_PAYLOAD });
 const rooms = new Map();
 
 function sanitizeDisplayName(value) {
@@ -268,7 +275,7 @@ app.get('/api/rooms/:code', (req, res) => {
 const accounts = setupAccounts(app, express);
 
 // Два WebSocket на одном порту: комнаты (путь /) и аккаунт с друзьями (путь /ws/account, только если аккаунты включены).
-const accountWss = new WebSocket.Server({ noServer: true });
+const accountWss = new WebSocket.Server({ noServer: true, maxPayload: ACCOUNT_MAX_PAYLOAD });
 // Приглашения в комнату (A3): хаб спрашивает у сервера комнат, есть ли у clientId живое соединение в комнате.
 function roomMemberForInvite(rawCode, clientId) {
   if (typeof rawCode !== 'string' || typeof clientId !== 'string') return null;
@@ -285,6 +292,8 @@ const friendHub = accounts ? createFriendHub({
 accountWss.on('connection', (socket) => {
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; });
+  // Без этого обработчика ошибка кадра (например, слишком большое сообщение) роняет весь сервер.
+  socket.on('error', (error) => console.log(`[account-ws] error ${error.message.slice(0, 120)}`));
   friendHub.handleConnection(socket);
 });
 server.on('upgrade', (req, socket, head) => {
@@ -384,6 +393,7 @@ function createRoomRecord(code, options, hostId) {
     name: sanitizeRoomName(options.name, code),
     maxParticipants: options.maxParticipants,
     password: options.password ? makePasswordHash(options.password) : null,
+    passwordFailures: [],
     locked: false,
     defaultMode: options.defaultMode,
     hostId,
@@ -464,6 +474,7 @@ function handleCreateRoom(socket, message) {
   socket.peerId = randomUUID();
   socket.displayName = sanitizeDisplayName(message.name || '');
   const password = typeof message.password === 'string' ? message.password.trim() : '';
+  if (password && password.length < PASSWORD_MIN_LENGTH) return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be at least 4 characters.' });
   const room = createRoomRecord(code, {
     name: message.roomName === undefined ? '' : message.roomName,
     maxParticipants: message.maxParticipants,
@@ -514,7 +525,10 @@ function handleJoinRoom(socket, message) {
     if (room.password) {
       if (Date.now() < socket.passwordBlockedUntil) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords. Wait 30 seconds before trying again.' });
       const password = typeof message.password === 'string' ? message.password.trim() : '';
+      room.passwordFailures = room.passwordFailures.filter((time) => Date.now() - time < ROOM_PASSWORD_FAIL_WINDOW_MS);
+      if (password && room.passwordFailures.length >= ROOM_PASSWORD_FAIL_LIMIT) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords for this room. Try again in a few minutes.' });
       if (!password || !verifyPassword(password, room.password)) {
+        if (password) room.passwordFailures.push(Date.now());
         socket.failedPasswordAttempts += 1;
         if (socket.failedPasswordAttempts >= PASSWORD_ATTEMPT_LIMIT) socket.passwordBlockedUntil = Date.now() + PASSWORD_COOLDOWN_MS;
         return send(socket, { type: 'error', code: password ? 'wrong-password' : 'password-required', message: password ? 'Wrong password.' : 'This room requires a password.' });
@@ -609,6 +623,7 @@ function handleRoomSettings(socket, message) {
     if (message.passwordAction === 'remove') nextPassword = null;
     if (message.passwordAction === 'set') {
       if (typeof message.password !== 'string' || !message.password.trim() || message.password.trim().length > 128) return send(socket, { type: 'error', code: 'invalid-input', message: 'Enter a password of 1 to 128 characters.' });
+      if (message.password.trim().length < PASSWORD_MIN_LENGTH) return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be at least 4 characters.' });
       nextPassword = makePasswordHash(message.password.trim());
     }
     if (message.passwordAction === 'keep' && Object.hasOwn(message, 'password') && typeof message.password !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be text.' });
@@ -622,6 +637,7 @@ function handleRoomSettings(socket, message) {
   if (next.defaultMode !== undefined && next.defaultMode !== room.defaultMode) { room.defaultMode = next.defaultMode; summaries.push(`Host changed the default audio mode to ${next.defaultMode === 'voice' ? 'Voice' : 'High quality'}.`); summaryItems.push({ code: next.defaultMode === 'voice' ? 'mode-voice' : 'mode-high' }); }
   if (nextPassword !== room.password) {
     room.password = nextPassword;
+    room.passwordFailures = [];
     summaries.push(room.password ? 'Host changed the room password.' : 'Host removed the room password.');
     summaryItems.push({ code: room.password ? 'password-set' : 'password-removed' });
   }
