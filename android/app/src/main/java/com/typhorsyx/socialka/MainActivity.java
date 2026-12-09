@@ -23,8 +23,11 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
     // Must match server.url in capacitor.config.json.
     private static final String SERVER_URL = "https://socialka.onrender.com";
-    // If the web client never reports that it is ready, the wake-up screen goes away by itself.
-    private static final long SPLASH_MAX_AFTER_READY_MS = 15000;
+    // The server answered /health, so the app page is (or is about to be) ready. If the web client still has not
+    // called hideSplash(), the wake-up screen goes away by itself: quickly when the page was already loaded,
+    // a bit later when the page had to be reloaded after the server woke up.
+    private static final long SPLASH_MAX_NO_RELOAD_MS = 2500;
+    private static final long SPLASH_MAX_AFTER_RELOAD_MS = 7000;
 
     private static final int STATE_OK = 0;
     private static final int STATE_WAKING = 1;
@@ -196,7 +199,7 @@ public class MainActivity extends BridgeActivity {
         uiHandler.postDelayed(new Runnable() {
             @Override
             public void run() { hideWakeSplash(); }
-        }, SPLASH_MAX_AFTER_READY_MS);
+        }, needReload ? SPLASH_MAX_AFTER_RELOAD_MS : SPLASH_MAX_NO_RELOAD_MS);
     }
 
     // Called from the web client (CallServicePlugin.hideSplash) or by the fallback timer.

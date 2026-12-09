@@ -2429,8 +2429,18 @@ if (isNativeApp()) {
   } else logPc('native leave listener unavailable error=plugin unavailable');
 }
 // Android: the native wake-up screen covers the WebView until the client is ready (older APKs lack this method).
+// If the native bridge is not ready yet at this moment, it is tried again a few times (older APKs lack the method).
+function hideNativeSplash(attempt = 0) {
+  const hide = nativeCallService()?.hideSplash;
+  if (typeof hide === 'function') {
+    try { Promise.resolve(hide.call(nativeCallService())).catch(() => {}); } catch { /* Optional native method. */ }
+    return;
+  }
+  if (attempt < 10) setTimeout(() => hideNativeSplash(attempt + 1), 300);
+}
 if (isNativeApp()) {
-  try { Promise.resolve(nativeCallService()?.hideSplash?.()).catch(() => {}); } catch { /* Optional native method. */ }
+  hideNativeSplash();
+  window.addEventListener('load', () => hideNativeSplash());
 }
 setupPhoneCallHint();
 updateModeUI();
