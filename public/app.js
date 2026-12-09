@@ -153,7 +153,12 @@ function createClientId() {
   }
 }
 
-const clientId = createClientId();
+let clientId = createClientId();
+// Returning to the last room reuses its id, so the server can recognise the same participant.
+function adoptClientId(value) {
+  clientId = value;
+  try { sessionStorage.setItem('socialka-client-id', value); } catch { /* Storage is optional. */ }
+}
 const debugLines = [];
 
 function readSavedDeviceId(key) {
@@ -1755,6 +1760,9 @@ async function handleSignal(message) {
     roomSettings = message.settings || roomSettings;
     updateRoomHeading();
     localPeerId = message.peerId;
+    // Later reconnects of this session must not repeat the one-time "fresh" flag.
+    pendingRoomAction = { type: 'join', roomCode, password: currentRoomPassword };
+    rememberLastRoom();
     window.dispatchEvent(new CustomEvent('socialka-room'));
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId || localPeerId;
     const existingPeers = Array.isArray(message.peers) ? message.peers : [];
@@ -1837,6 +1845,7 @@ async function handleSignal(message) {
     musicOnNotice(message);
   } else if (message.type === 'kicked') {
     const reason = t('The host removed you from this room.');
+    forgetLastRoom();
     await finishCall(false);
     joinStatus.textContent = reason;
   } else if (message.type === 'offer') {
@@ -1891,7 +1900,10 @@ async function handleSignal(message) {
     if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = errorMessage;
     else joinStatus.textContent = errorMessage;
     showRoomToast(errorMessage);
+    const returningTo = returningRoom;
+    if (message.code === 'room-not-found') forgetLastRoom();
     if (!localPeerId) await finishCall(false);
+    if (returningTo) handleReturnError(message.code, returningTo);
   }
 }
 
@@ -2068,6 +2080,8 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   roomSettings = null;
   currentRoomPassword = '';
   pendingRoomAction = null;
+  returningRoom = null;
+  releaseRoomLock();
   joinPasswordField.hidden = true;
   joinPasswordInput.value = '';
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
@@ -2111,6 +2125,7 @@ async function changeSpeaker(deviceId) {
 }
 
 async function startCall(targetRoom, targetName, { rejoin = false, roomAction = null, password = '' } = {}) {
+  hideReturnCard();
   roomCode = targetRoom;
   currentRoomPassword = password;
   pendingRoomAction = roomAction || { type: 'join', roomCode: targetRoom, password };
@@ -2263,7 +2278,7 @@ showCreateFormButton.addEventListener('click', () => {
 });
 // Доступ для окна «Друзья» (приглашения в комнату): где я сейчас и как войти по коду.
 window.SocialkaRoom = {
-  clientId,
+  get clientId() { return clientId; },
   code: () => (localPeerId && roomCode && !callScreen.hidden ? roomCode : ''),
   busy: () => !callScreen.hidden || joinButton.disabled || createButton.disabled,
   join(code) {
@@ -2284,7 +2299,7 @@ dismissBatteryHintButton.addEventListener('click', dismissBatteryHint);
 
 displayNameInput.addEventListener('input', saveDisplayName);
 
-leaveButton.addEventListener('click', () => finishCall());
+leaveButton.addEventListener('click', () => { forgetLastRoom(); void finishCall(); });
 rejoinButton.addEventListener('click', () => { startKeepAliveAudio(); void rejoinCall(); });
 debugToggle.addEventListener('click', () => {
   debugPanel.hidden = !debugPanel.hidden;
@@ -2406,6 +2421,7 @@ if (isNativeApp()) {
   if (plugin?.addListener) {
     plugin.addListener('leaveRequested', () => {
       logPc('native notification leave requested');
+      forgetLastRoom();
       void finishCall();
     }).then(() => {
       logPc('native leave listener registered');

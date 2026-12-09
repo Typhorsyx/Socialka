@@ -419,3 +419,5 @@ summary:active { background: rgba(255, 255, 255, .06); }
 .account-divider { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .account-divider[hidden] { display: none; }
 .account-divider::before, .account-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.return-card[hidden] { display: none; }
+.return-card { margin: 12px 0; }

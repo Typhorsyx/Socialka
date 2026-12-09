@@ -26,6 +26,12 @@ const I18N_PLURALS = {
 
 const I18N_DICTIONARY = {
   uk: {
+    'Return to the last room?': 'Повернутися в останню кімнату?',
+    'Return': 'Повернутися',
+    'No, thanks': 'Ні, дякую',
+    'Room “{name}”': 'Кімната «{name}»',
+    'The room “{name}” no longer exists.': 'Кімнати «{name}» вже немає.',
+    'Enter the room password to return.': 'Введіть пароль кімнати, щоб повернутися.',
     'Friends': 'Друзі',
     'Find': 'Знайти',
     'Search by nickname or email': 'Пошук за нікнеймом або поштою',
@@ -382,6 +388,12 @@ const I18N_DICTIONARY = {
     'This link is not valid. Start sign-in again from the app.': 'Це посилання недійсне. Почніть вхід ще раз із застосунку.'
   },
   ru: {
+    'Return to the last room?': 'Вернуться в последнюю комнату?',
+    'Return': 'Вернуться',
+    'No, thanks': 'Нет, спасибо',
+    'Room “{name}”': 'Комната «{name}»',
+    'The room “{name}” no longer exists.': 'Комнаты «{name}» уже нет.',
+    'Enter the room password to return.': 'Введите пароль комнаты, чтобы вернуться.',
     'Friends': 'Друзья',
     'Find': 'Найти',
     'Search by nickname or email': 'Поиск по нику или почте',

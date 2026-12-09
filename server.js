@@ -560,8 +560,11 @@ function handleJoinRoom(socket, message) {
   socket.passwordBlockedUntil = 0;
   socket.failedPasswordAttempts = 0;
   const peers = onlineMembers(room).filter((peer) => peer.peerId !== member.peerId);
-  send(socket, joinMessage(room, member, peers, resumed));
-  if (!resumed) {
+  // The app was closed and reopened: the old audio connections are dead, so everyone builds new ones.
+  const restarted = resumed && message.fresh === true;
+  if (restarted) for (const peer of peers) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'leave' });
+  send(socket, joinMessage(room, member, peers, resumed && !restarted));
+  if (!resumed || restarted) {
     for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value });
   } else if (wasDisconnected && peers.length) {
     // Peers may have discarded an old connection while this session was away.

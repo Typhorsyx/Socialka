@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/rejoin.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/chat.js" defer></script>
   <script src="/account.js" defer></script>
@@ -51,6 +52,13 @@
           <div class="account-who"><strong id="account-nick"></strong><small id="account-email"></small></div>
           <button id="account-open-profile" class="small-action account-button" type="button" data-i18n>Account</button>
           <button id="friends-open" class="secondary-button friends-open" type="button" hidden><span data-i18n>Friends</span> <span id="friends-badge" class="friends-badge" hidden></span></button>
+        </div>
+      </div>
+      <div id="return-card" class="invite-card return-card" hidden>
+        <div class="invite-text"><strong data-i18n>Return to the last room?</strong><span id="return-room"></span></div>
+        <div class="invite-actions">
+          <button id="return-yes" class="invite-primary" type="button" data-i18n>Return</button>
+          <button id="return-no" class="invite-secondary" type="button" data-i18n>No, thanks</button>
         </div>
       </div>
       <label for="display-name" data-i18n>Your name</label>
