@@ -28,15 +28,28 @@ if gsi.exists():
 with open(plist_path, "wb") as f: plistlib.dump(plist, f)
 print("Info.plist patched")
 
-# 2. Storyboard: use our MainViewController so the native plugin gets registered
-sb_path = APP / "Base.lproj/Main.storyboard"
-if not sb_path.exists(): fail(f"{sb_path} not found")
-sb = sb_path.read_text(encoding="utf-8")
-new_sb, n = re.subn(r'customClass="CAPBridgeViewController"\s+customModule="Capacitor"(\s+customModuleProvider="target")?',
-                    'customClass="MainViewController" customModule="App" customModuleProvider="target"', sb)
-if n == 0 and "MainViewController" not in sb: fail("could not patch Main.storyboard (CAPBridgeViewController not found)")
-sb_path.write_text(new_sb, encoding="utf-8")
-print("Main.storyboard patched" if n else "Main.storyboard already patched")
+# 2. Make the app create our MainViewController (so the native plugin gets registered)
+#    Capacitor 9: no storyboard, CapacitorView.swift returns CAPBridgeViewController().
+#    Older Capacitor: Main.storyboard names CAPBridgeViewController.
+done = False
+for cv in Path("ios/App").rglob("CapacitorView.swift"):
+    src = cv.read_text(encoding="utf-8")
+    if "MainViewController" in src:
+        done = True
+    elif "CAPBridgeViewController()" in src:
+        cv.write_text(src.replace("CAPBridgeViewController()", "MainViewController()"), encoding="utf-8")
+        print(f"{cv} patched"); done = True
+for sb_path in Path("ios/App").rglob("Main.storyboard"):
+    sb = sb_path.read_text(encoding="utf-8")
+    new_sb, n = re.subn(r'customClass="CAPBridgeViewController"\s+customModule="Capacitor"(\s+customModuleProvider="target")?',
+                        'customClass="MainViewController" customModule="App" customModuleProvider="target"', sb)
+    if n:
+        sb_path.write_text(new_sb, encoding="utf-8"); print(f"{sb_path} patched"); done = True
+if not done:
+    print("Project files:")
+    for p in sorted(Path("ios/App/App").rglob("*")):
+        if p.is_file(): print(" ", p)
+    fail("could not find where CAPBridgeViewController is created (no CapacitorView.swift / Main.storyboard)")
 
 # 3. Swift: append plugin + view controller to AppDelegate.swift (already part of the target)
 ad_path = APP / "AppDelegate.swift"
