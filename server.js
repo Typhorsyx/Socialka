@@ -18,6 +18,10 @@ const ROOM_PASSWORD_FAIL_WINDOW_MS = 5 * 60 * 1000;
 // Самые большие сообщения: SDP в комнате и токен Firebase в аккаунте.
 const ROOM_MAX_PAYLOAD = 64 * 1024;
 const ACCOUNT_MAX_PAYLOAD = 8 * 1024;
+// Лимиты соединений (комната и аккаунт считаются вместе; у одного клиента обычно два сокета).
+// Можно поменять на Render через переменные окружения MAX_CONNECTIONS и MAX_CONNECTIONS_PER_IP.
+const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 300;
+const MAX_CONNECTIONS_PER_IP = Number(process.env.MAX_CONNECTIONS_PER_IP) || 20;
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
@@ -296,14 +300,42 @@ accountWss.on('connection', (socket) => {
   socket.on('error', (error) => console.log(`[account-ws] error ${error.message.slice(0, 120)}`));
   friendHub.handleConnection(socket);
 });
+const connectionsByIp = new Map();
+let totalConnections = 0;
+let lastLimitLogAt = 0;
+function clientIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim() || 'unknown';
+}
+function rejectUpgrade(socket, status, text, reason, ip) {
+  if (Date.now() - lastLimitLogAt > 10000) {
+    lastLimitLogAt = Date.now();
+    console.log(`[ws] rejected ${reason} ip=${ip} total=${totalConnections}`);
+  }
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+function acceptUpgrade(wsServer, req, socket, head) {
+  const ip = clientIp(req);
+  if (totalConnections >= MAX_CONNECTIONS) return rejectUpgrade(socket, 503, 'Service Unavailable', 'total', ip);
+  if ((connectionsByIp.get(ip) || 0) >= MAX_CONNECTIONS_PER_IP) return rejectUpgrade(socket, 429, 'Too Many Requests', 'per-ip', ip);
+  wsServer.handleUpgrade(req, socket, head, (ws) => {
+    totalConnections += 1;
+    connectionsByIp.set(ip, (connectionsByIp.get(ip) || 0) + 1);
+    ws.once('close', () => {
+      totalConnections -= 1;
+      const left = (connectionsByIp.get(ip) || 1) - 1;
+      if (left > 0) connectionsByIp.set(ip, left); else connectionsByIp.delete(ip);
+    });
+    wsServer.emit('connection', ws, req);
+  });
+}
 server.on('upgrade', (req, socket, head) => {
   let pathname = '/';
   try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { /* путь по умолчанию */ }
   if (pathname === '/ws/account') {
     if (!friendHub) return socket.destroy();
-    return accountWss.handleUpgrade(req, socket, head, (ws) => accountWss.emit('connection', ws, req));
+    return acceptUpgrade(accountWss, req, socket, head);
   }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  acceptUpgrade(wss, req, socket, head);
 });
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (_req, res) => res.type('text').send('ok'));
