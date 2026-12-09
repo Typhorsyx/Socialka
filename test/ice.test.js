@@ -56,3 +56,13 @@ test('on Cloudflare error it falls back to STUN, then keeps old credentials', as
     assert.strictEqual((await ice.get()).relay, true);
   } finally { console.warn = warn; }
 });
+
+test('Metered: asks metered.live with the api key and accepts a plain array', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { ok: true, json: async () => [{ urls: 'turn:global.relay.metered.ca:80', username: 'u', credential: 'c' }] }; };
+  const ice = createIceProvider({ env: { METERED_APP_NAME: 'myapp.metered.live', METERED_API_KEY: 'KEY' }, fetchImpl });
+  const result = await ice.get();
+  assert.strictEqual(result.relay, true);
+  assert.strictEqual(calls[0], 'https://myapp.metered.live/api/v1/turn/credentials?apiKey=KEY');
+  assert.ok(result.iceServers.some((s) => s.username === 'u'));
+});
