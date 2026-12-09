@@ -5,6 +5,7 @@ const express = require('express');
 const WebSocket = require('ws');
 const { setupAccounts } = require('./accounts');
 const { createFriendHub } = require('./friends');
+const { createIceProvider } = require('./ice');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -242,6 +243,20 @@ app.get('/sw.js', (_req, res) => {
 });
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json').sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
+});
+// TURN: клиент спрашивает временные данные для relay-соединений (ключи Cloudflare остаются на сервере).
+const iceProvider = createIceProvider();
+const iceHits = new Map();
+app.get('/api/ice', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const nowMs = Date.now();
+  const recent = (iceHits.get(ip) || []).filter((time) => nowMs - time < 60000);
+  if (recent.length >= 30) return res.status(429).json({ error: 'Too many requests.' });
+  recent.push(nowMs);
+  iceHits.set(ip, recent);
+  if (iceHits.size > 5000) iceHits.clear();
+  res.json(await iceProvider.get());
 });
 app.get('/api/rooms/:code', (req, res) => {
   const roomCode = normalizeRoomCode(req.params.code || '');
