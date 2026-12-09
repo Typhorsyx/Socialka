@@ -25,8 +25,18 @@ const AUDIO_MODES = {
     maxBitrate: 128000
   }
 };
-// TURN servers can be added here when the deployment needs relay connectivity.
-const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+// STUN always; TURN (relay) servers come from the server (/api/ice) when it has TURN keys configured.
+let ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+let iceServersReady = null;
+function refreshIceServers() {
+  iceServersReady = fetch('/api/ice', { cache: 'no-store' })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => { if (Array.isArray(data?.iceServers) && data.iceServers.length) ICE_SERVERS = data.iceServers; })
+    .catch(() => { /* Keep the STUN-only fallback. */ });
+  return iceServersReady;
+}
+refreshIceServers();
+setInterval(refreshIceServers, 30 * 60 * 1000);
 const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
 // Stage 8a music: a second audio transceiver per peer carries the DJ's music (stereo Opus).
 const MUSIC_BITRATE = 128000;
@@ -2114,6 +2124,7 @@ async function startCall(targetRoom, targetName, { rejoin = false, roomAction = 
   startKeepAliveAudio();
   void resumeSharedAudioContext();
   try {
+    await Promise.race([iceServersReady, new Promise((resolve) => setTimeout(resolve, 2000))]);
     const currentTrack = localStream?.getAudioTracks()[0];
     if (!currentTrack || currentTrack.readyState !== 'live') {
       const capture = await captureAudio(selectedMode, selectedMicrophoneId, true);
