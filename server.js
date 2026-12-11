@@ -6,6 +6,7 @@ const WebSocket = require('ws');
 const { setupAccounts } = require('./accounts');
 const { createFriendHub } = require('./friends');
 const { createIceProvider } = require('./ice');
+const { getClientIp } = require('./clientip');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -22,6 +23,7 @@ const ACCOUNT_MAX_PAYLOAD = 8 * 1024;
 // Можно поменять на Render через переменные окружения MAX_CONNECTIONS и MAX_CONNECTIONS_PER_IP.
 const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 300;
 const MAX_CONNECTIONS_PER_IP = Number(process.env.MAX_CONNECTIONS_PER_IP) || 20;
+const TRUSTED_PROXY_HOPS = Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS) || 1);
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
@@ -260,7 +262,7 @@ const iceProvider = createIceProvider();
 const iceHits = new Map();
 app.get('/api/ice', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = clientIp(req);
   const nowMs = Date.now();
   const recent = (iceHits.get(ip) || []).filter((time) => nowMs - time < 60000);
   if (recent.length >= 30) return res.status(429).json({ error: 'Too many requests.' });
@@ -303,9 +305,7 @@ accountWss.on('connection', (socket) => {
 const connectionsByIp = new Map();
 let totalConnections = 0;
 let lastLimitLogAt = 0;
-function clientIp(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim() || 'unknown';
-}
+function clientIp(req) { return getClientIp(req, TRUSTED_PROXY_HOPS); }
 function rejectUpgrade(socket, status, text, reason, ip) {
   if (Date.now() - lastLimitLogAt > 10000) {
     lastLimitLogAt = Date.now();
