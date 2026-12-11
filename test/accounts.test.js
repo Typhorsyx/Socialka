@@ -56,7 +56,7 @@ test('profile and nickname flow', async () => {
   const a = await accounts.authenticate(req('a'));
   assert.strictEqual((await accounts.getProfile(a)).nick, null);
   assert.strictEqual((await accounts.setNick(a, 'Yarik')).nick, 'Yarik');
-  assert.strictEqual(data.get('users/a').emailLower, 'a@example.com');
+  assert.strictEqual(data.get('users/a').emailLower, undefined);
   assert.deepStrictEqual(data.get('nicks/yarik'), { uid: 'a' });
   // чужой ник занят, регистр не важен
   const b = await accounts.authenticate(req('b'));

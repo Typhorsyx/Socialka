@@ -82,14 +82,10 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
   async function search(uid, rawQuery) {
     const query = String(rawQuery ?? '').trim().slice(0, 254);
     if (query.length < 3) throw new HubError('query-short');
-    let targetUid = null;
-    if (query.includes('@')) {
-      const snap = await db.collection('users').where('emailLower', '==', query.toLowerCase()).limit(1).get();
-      targetUid = snap.docs[0]?.id || null;
-    } else {
-      const snap = await db.collection('nicks').doc(query.normalize('NFC').toLowerCase()).get();
-      targetUid = snap.exists ? snap.data().uid : null;
-    }
+    // Только по нику: поиск по почте позволял проверять, зарегистрирован ли адрес, поэтому убран.
+    if (query.includes('@')) return [];
+    const snap = await db.collection('nicks').doc(query.normalize('NFC').toLowerCase()).get();
+    const targetUid = snap.exists ? snap.data().uid : null;
     if (!targetUid || targetUid === uid) return [];
     const nick = await nickOf(targetUid);
     if (!nick) return [];

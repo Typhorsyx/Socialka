@@ -66,13 +66,13 @@ test('auth rules', async () => {
   assert.strictEqual(stranger.out[0].code, 'not-authed');
 });
 
-test('search by nick and email, exact only, never exposes email', async () => {
+test('search by nick only, exact, email search is closed, never exposes email', async () => {
   const { connect } = setup();
   const a = await connect('a');
   await a.say({ type: 'friends-search', query: 'BORIS', id: 1 });
   assert.deepStrictEqual(a.last('search-result').results, [{ uid: 'b', nick: 'Boris', relation: 'none' }]);
   await a.say({ type: 'friends-search', query: 'Boris@X.com', id: 2 });
-  assert.strictEqual(a.last('search-result').results[0].nick, 'Boris');
+  assert.deepStrictEqual(a.last('search-result').results, []);
   assert.ok(!JSON.stringify(a.out).includes('boris@x.com'));
   await a.say({ type: 'friends-search', query: 'Bor', id: 3 });
   assert.deepStrictEqual(a.last('search-result').results, []);

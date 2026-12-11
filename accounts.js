@@ -102,7 +102,7 @@ function createAccounts({ auth, db, webConfig, now = Date.now }) {
       const old = userSnap.exists ? userSnap.data() : null;
       if (old?.nickLower && old.nickLower !== nickLower) tx.delete(db.collection('nicks').doc(old.nickLower));
       tx.set(nickRef, { uid: user.uid });
-      tx.set(userRef, { nick, nickLower, emailLower: user.email.toLowerCase(), createdAt: old?.createdAt ?? now() }, { merge: true });
+      tx.set(userRef, { nick, nickLower, createdAt: old?.createdAt ?? now() }, { merge: true });
     });
     return getProfile(user);
   }

@@ -152,7 +152,7 @@
     } else if (message.type === 'search-result') {
       if (message.id !== searchId) return;
       lastResults = message.results || [];
-      setStatus(lastResults.length ? '' : t('Nobody found. Check the nickname or the full email.'));
+      setStatus(lastResults.length ? '' : t('Nobody found. Check the nickname.'));
       render();
     } else if (message.type === 'invites') {
       invites.clear();
