@@ -1039,35 +1039,29 @@ async function changeMicrophone(deviceId, { showError = true } = {}) {
   }
 }
 
-function mungeOpusSdp(sdp, mode = selectedMode) {
-  // The first audio m-line is the microphone (selected mode); the second is the DJ's music (always stereo).
+function mungeOpusSdp(sdp) {
+  // These fmtp values say what we want to RECEIVE: the other side's encoder follows them.
+  // So stereo is always requested, even in Voice mode. Our own bitrate is limited by applyAudioBitrate().
   if (!sdp) return sdp;
   const lines = sdp.split('\r\n');
   const starts = [];
   lines.forEach((line, index) => { if (line.startsWith('m=')) starts.push(index); });
   const result = lines.slice(0, starts[0] ?? lines.length);
-  let audioIndex = 0;
   starts.forEach((startIndex, position) => {
     const section = lines.slice(startIndex, starts[position + 1] ?? lines.length);
-    if (section[0].startsWith('m=audio')) {
-      result.push(...mungeOpusSection(section, audioIndex === 0 ? mode : 'highQuality'));
-      audioIndex += 1;
-    } else result.push(...section);
+    result.push(...(section[0].startsWith('m=audio') ? mungeOpusSection(section) : section));
   });
   return result.join('\r\n');
 }
 
-function mungeOpusSection(lines, mode) {
+function mungeOpusSection(lines) {
   // Change only the requested Opus fmtp keys within one audio m-line.
   lines = lines.slice();
   const opus = lines.find((line) => /^a=rtpmap:\d+ opus\/48000(?:\/\d+)?$/i.test(line));
   if (!opus) return lines;
   const payload = opus.match(/^a=rtpmap:(\d+)/i)[1];
   const fmtpIndex = lines.findIndex((line) => line.startsWith(`a=fmtp:${payload} `) || line === `a=fmtp:${payload}`);
-  const values = { useinbandfec: '1', usedtx: '0' };
-  if (mode === 'highQuality') Object.assign(values, {
-    stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000'
-  });
+  const values = { useinbandfec: '1', usedtx: '0', stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000' };
   if (fmtpIndex < 0) {
     const opusIndex = lines.indexOf(opus);
     lines.splice(opusIndex + 1, 0, `a=fmtp:${payload} ${Object.entries(values).map(([key, value]) => `${key}=${value}`).join(';')}`);
@@ -1077,19 +1071,16 @@ function mungeOpusSection(lines, mode) {
     const leading = suffix.match(/^\s*/)[0];
     const params = suffix.slice(leading.length).split(';').filter((part) => part.trim());
     const updates = { ...values };
-    if (mode !== 'highQuality') {
-      for (const key of ['stereo', 'sprop-stereo', 'maxaveragebitrate']) updates[key] = null;
-    }
     const found = new Set();
     const changed = params.flatMap((part) => {
       const match = part.match(/^(\s*)([^=\s]+)(\s*=\s*)(.*)$/);
       if (!match || !Object.prototype.hasOwnProperty.call(updates, match[2].toLowerCase())) return [part];
       const key = match[2].toLowerCase();
       found.add(key);
-      return updates[key] === null ? [] : [`${match[1]}${match[2]}${match[3]}${updates[key]}`];
+      return [`${match[1]}${match[2]}${match[3]}${updates[key]}`];
     });
     for (const [key, value] of Object.entries(updates)) {
-      if (value !== null && !found.has(key)) changed.push(`${key}=${value}`);
+      if (!found.has(key)) changed.push(`${key}=${value}`);
     }
     lines[fmtpIndex] = `${prefix}${leading}${changed.join(';')}`;
   }
@@ -1362,6 +1353,8 @@ function isPeerOfferInitiator(peerId) {
 
 async function attemptIceRestart(peerId, connection) {
   if (connection.connectionState === 'connected') return;
+  // The offer cannot be delivered without signaling: keep the attempt for after the reconnect.
+  if (socket?.readyState !== WebSocket.OPEN) return;
   if (iceRestartAttempts.has(peerId)) {
     showAudioLost(peerId);
     return;
@@ -1617,6 +1610,14 @@ async function applyPendingIce(peerId, connection) {
   for (const candidate of candidates) await connection.addIceCandidate(candidate);
 }
 
+// Signaling is back (ours or the peer's): an offer sent while one side was offline was lost, so try again.
+function retryIceRestart(peerId, connection) {
+  if (!isPeerOfferInitiator(peerId)) return;
+  if (connection.connectionState !== 'disconnected' && connection.connectionState !== 'failed') return;
+  iceRestartAttempts.delete(peerId);
+  void attemptIceRestart(peerId, connection);
+}
+
 function createPeerConnection(peerId) {
   if (peerConnections.has(peerId)) return peerConnections.get(peerId);
   const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
@@ -1659,6 +1660,7 @@ function createPeerConnection(peerId) {
     updatePeerParticipantState(peerId, state);
     if (state === 'connected') {
       clearPeerRecovery(peerId);
+      iceRestartAttempts.delete(peerId);
       audioLost = false;
       rejoinButton.hidden = true;
     } else if (state === 'disconnected' || state === 'failed') {
@@ -1825,6 +1827,7 @@ async function handleSignal(message) {
       if (!existingConnection && !message.resumed) await makeOffer(peerId);
       else if (!existingConnection && localPeerId < peerId) await makeOffer(peerId);
       else if (!existingConnection) createPeerConnection(peerId);
+      else retryIceRestart(peerId, existingConnection);
     }
   } else if (message.type === 'peer-joined') {
     const peerId = message.peerId || message.id;
@@ -1838,6 +1841,7 @@ async function handleSignal(message) {
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
     if (existingConnection?.connectionState === 'connected') return;
     if (!existingConnection) createPeerConnection(peerId);
+    else retryIceRestart(peerId, existingConnection);
   } else if (message.type === 'room-settings') {
     roomSettings = message.settings || roomSettings;
     updateRoomHeading();
