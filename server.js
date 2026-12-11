@@ -7,6 +7,7 @@ const { setupAccounts } = require('./accounts');
 const { createFriendHub } = require('./friends');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
+const { createRateBucket } = require('./ratelimit');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -31,6 +32,10 @@ const CHAT_HISTORY_LIMIT = 100;
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
+// Общий лимит сообщений на одно WebSocket-соединение (сигналинг звонка шлёт пачки, поэтому запас большой).
+const WS_RATE_BURST = Number(process.env.WS_RATE_BURST) || 300;
+const WS_RATE_PER_SEC = Number(process.env.WS_RATE_PER_SEC) || 50;
+const WS_RATE_MAX_DROPS = Number(process.env.WS_RATE_MAX_DROPS) || 200;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
@@ -883,7 +888,17 @@ wss.on('connection', (socket) => {
   socket.passwordBlockedUntil = 0;
   socket.on('pong', () => { socket.isAlive = true; });
 
+  socket.rateBucket = createRateBucket({ burst: WS_RATE_BURST, perSecond: WS_RATE_PER_SEC, maxDrops: WS_RATE_MAX_DROPS });
   socket.on('message', (raw) => {
+    const verdict = socket.rateBucket.take();
+    if (verdict === 'close') {
+      console.log(`[ws] closing flooding socket ${String(socket.peerId || '').slice(0, 12)}`);
+      return socket.close(1008, 'Too many messages');
+    }
+    if (verdict === 'drop') {
+      if (socket.rateBucket.shouldWarn()) send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+      return;
+    }
     let message;
     try {
       message = JSON.parse(raw.toString());
