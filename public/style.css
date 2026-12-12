@@ -372,6 +372,7 @@ summary:active { background: rgba(255, 255, 255, .06); }
 .account-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin-top: 10px; }
 .link-button { min-height: 40px; padding: 0 6px; background: transparent; color: var(--accent); font-size: 13px; font-weight: 600; }
 .link-button[hidden], .account-secondary[hidden] { display: none; }
+a.link-button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 #account-status.ok { color: var(--ok); }
 
 /* ---------- friends (stage A2) ---------- */

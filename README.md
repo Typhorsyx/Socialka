@@ -111,6 +111,16 @@ While you are in a room, the Friends window shows **Invite to room** next to eve
 
 Server rules (`friends.js`): the inviter must really be in that room (the tab proves it with its room `clientId`, which is never sent to other participants), the recipient must be an accepted friend and online, and a locked or full room cannot be used for an invitation. Limits: one invitation per friend every 20 seconds, 10 invitations per minute per person, at most 5 waiting invitations per recipient. An invitation lives 10 minutes and disappears earlier when the room closes, when the friend declines it, or when the friendship ends. A newer invitation from the same friend replaces the older one. Tests: `node --test test/invites.test.js`.
 
+## Invite links that open the app
+
+The invite link is still `https://socialka.onrender.com/?room=CODE`; the apps now take it over:
+
+- **Android (App Links).** `AndroidManifest.xml` has a verified `https` intent-filter for the server host (path `/`). Android opens the link in the app only if the server proves it owns the app: `/.well-known/assetlinks.json` is generated from the server variable `ANDROID_CERT_SHA256` (SHA-256 fingerprint of `release.jks`, with or without colons, several values separated by commas). Without the variable the file answers 404 and links keep opening in the browser. `MainActivity` takes only the room code from the link (strict check) and builds the page address itself; if the app is already open it hands the code to the page (`window.socialkaOpenInvite`) instead of reloading, so a running call is not interrupted. Get the fingerprint in PowerShell: `keytool -list -v -keystore release.jks -alias socialka | Select-String "SHA256"`, then add it in Render → Environment. Verification happens when the APK is installed (and needs the server awake), so install after the variable is set; to repeat it: `adb shell pm verify-app-links --re-verify com.typhorsyx.socialka`. A debug-signed build has another fingerprint and will not be verified.
+- **Windows (.exe).** The installed app registers the `socialka://` protocol on its first start. `socialka://join/CODE` brings the window forward and fills in the room code (also when the app was closed). When an invite link is opened in a Windows browser, the join form shows **Open in the Socialka app**. Rebuild and install the .exe once (`npm run dist` or a release) for this to work.
+- **iPhone/iOS** is skipped: Universal Links need a paid Apple Developer account; the link opens in Safari as before.
+
+Logic and tests: `applinks.js`, `electron/invite-link.js`, `node --test test/invite-links.test.js`.
+
 ## Remembered sign-in and Google (stage G1)
 
 The sign-in stays on the device between launches (Firebase local persistence, set explicitly in `public/account.js`); the last known nickname is cached in `localStorage` so the account card shows it at once while the server wakes up. **Sign out** forgets everything. In the browser there is a **Continue with Google** button (a pop-up, the Google account chooser); a Google account has a confirmed email, so only the nickname step follows. The button is hidden where Google refuses embedded windows: the Android app, Electron and in-app browsers of social networks (stages G2 and G3 cover them).

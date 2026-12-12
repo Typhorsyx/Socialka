@@ -1,12 +1,15 @@
 package com.typhorsyx.socialka;
 
+import android.content.Intent;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -19,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 public class MainActivity extends BridgeActivity {
     // Must match server.url in capacitor.config.json.
@@ -28,6 +32,9 @@ public class MainActivity extends BridgeActivity {
     // a bit later when the page had to be reloaded after the server woke up.
     private static final long SPLASH_MAX_NO_RELOAD_MS = 2500;
     private static final long SPLASH_MAX_AFTER_RELOAD_MS = 7000;
+
+    // Invite links: https://<SERVER_URL host>/?room=CODE (App Links, see the intent-filter in AndroidManifest.xml).
+    private static final Pattern ROOM_CODE = Pattern.compile("^[A-Za-z0-9]{3,16}$");
 
     private static final int STATE_OK = 0;
     private static final int STATE_WAKING = 1;
@@ -42,16 +49,65 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean wakeStop = false;
     private long wakeStartedAt;
     private String lang = "en";
+    // The page the WebView must show after the server woke up: the root, or the invite link the app was opened with.
+    private String launchUrl = SERVER_URL;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallServicePlugin.class);
         super.onCreate(savedInstanceState);
+        // Only a fresh launch: after the system re-creates the activity the same intent must not join the room again.
+        String inviteCode = savedInstanceState == null ? inviteCodeFrom(getIntent()) : null;
+        if (inviteCode != null) {
+            launchUrl = SERVER_URL + "/?room=" + inviteCode;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView != null) webView.loadUrl(launchUrl);
+        }
         String language = Locale.getDefault().getLanguage();
         if ("uk".equals(language) || "ru".equals(language)) lang = language;
         wakeStartedAt = System.currentTimeMillis();
         showWakeSplash();
         startWakeThread();
+    }
+
+    // The app is already running (launchMode singleTask) and the person tapped another invite link.
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        final String code = inviteCodeFrom(intent);
+        if (code == null || getBridge() == null) return;
+        final WebView webView = getBridge().getWebView();
+        if (webView == null) return;
+        final String url = SERVER_URL + "/?room=" + code;
+        if (!splashDone) {
+            // The server is still waking up: the reload after that must open the invite, not the root page.
+            launchUrl = url;
+            webView.loadUrl(url);
+            return;
+        }
+        // The page is open: do not reload it (a call may be running), hand the code to the web client instead.
+        // The code only contains letters and digits, so it is safe to put into the script.
+        String script = "(function(){if(window.socialkaOpenInvite){window.socialkaOpenInvite('" + code + "');return 1;}return 0;})()";
+        webView.evaluateJavascript(script, new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String result) {
+                if (!"1".equals(result)) webView.loadUrl(url);
+            }
+        });
+    }
+
+    // Returns the room code from an App Link intent, or null. Only our own host and a strictly checked code are accepted;
+    // the page address is always built by the app itself, never taken from the intent.
+    private String inviteCodeFrom(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        Uri data = intent.getData();
+        if (data == null || !"https".equals(data.getScheme())) return null;
+        String host = Uri.parse(SERVER_URL).getHost();
+        if (host == null || !host.equalsIgnoreCase(data.getHost())) return null;
+        String code = data.getQueryParameter("room");
+        if (code == null) return null;
+        code = code.trim();
+        return ROOM_CODE.matcher(code).matches() ? code.toUpperCase(Locale.ROOT) : null;
     }
 
     @Override
@@ -190,7 +246,7 @@ public class MainActivity extends BridgeActivity {
         if (wakeStop || splashDone) return;
         if (needReload && getBridge() != null) {
             WebView webView = getBridge().getWebView();
-            if (webView != null) webView.loadUrl(SERVER_URL);
+            if (webView != null) webView.loadUrl(launchUrl);
         }
         if (splashTitle != null) {
             splashTitle.setText(tr("Підключення…", "Подключение…", "Connecting…"));

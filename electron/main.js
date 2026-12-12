@@ -4,6 +4,7 @@ const { app, BrowserWindow, Menu, Tray, Notification, globalShortcut, session, s
 const fs = require('fs');
 const path = require('path');
 const { startGoogleLogin } = require('./google-login');
+const { inviteCodeFromArgv } = require('./invite-link');
 
 // Клиент грузится с сервера, поэтому обновления клиента приходят без пересборки .exe.
 // Для разработки: $env:SOCIALKA_URL='http://localhost:3000'; npm run electron
@@ -34,6 +35,7 @@ let callState = { inCall: false, muted: false };
 let lastHotkeyAt = 0;
 let loadToken = 0;
 let googleLogin = null;
+let pendingInviteCode = null; // код комнаты из ссылки socialka://join/КОД, ждёт, пока откроется клиент
 
 function text() {
   const lang = String(app.getLocale() || 'en').slice(0, 2).toLowerCase();
@@ -63,6 +65,22 @@ function showWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+// Ссылка socialka://join/КОД: окно выводим вперёд, а код отдаём клиенту, когда страница приложения загружена.
+function openInvite(code) {
+  pendingInviteCode = code;
+  if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+  showWindow();
+  deliverPendingInvite();
+}
+
+function deliverPendingInvite() {
+  if (!pendingInviteCode || !mainWindow || mainWindow.isDestroyed()) return;
+  const wc = mainWindow.webContents;
+  if (wc.isLoading() || !isAppUrl(wc.getURL())) return; // страница ещё грузится или это страница ожидания: отдадим после загрузки
+  wc.send('socialka:invite', pendingInviteCode);
+  pendingInviteCode = null;
 }
 
 function toggleMute() {
@@ -275,6 +293,7 @@ function createWindow() {
   });
 
   // Нет сети / сервер спит или недоступен -> запасная страница с автоповтором.
+  wc.on('did-finish-load', deliverPendingInvite);
   wc.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return; // -3 = загрузка отменена
     if (validatedURL && validatedURL.startsWith('file://')) return;
@@ -303,7 +322,10 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (event, argv) => {
+    const code = inviteCodeFromArgv(argv);
+    if (code) openInvite(code); else showWindow();
+  });
 
   ipcMain.on('socialka:retry', () => { void startLoad(); });
   // Клиент сообщает, идёт ли звонок и выключен ли микрофон (для меню трея и уведомления от горячей клавиши).
@@ -343,6 +365,11 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'win32') app.setAppUserModelId('com.typhorsyx.socialka');
     loadSettings();
     applyAutoLaunch();
+    // Ссылки socialka://join/КОД открывают это приложение (регистрация в Windows при первом запуске установленной версии).
+    if (app.isPackaged) {
+      try { app.setAsDefaultProtocolClient('socialka'); } catch (error) { console.warn(`protocol not registered: ${error.message}`); }
+    }
+    pendingInviteCode = inviteCodeFromArgv(process.argv);
     setupTray();
     setupHotkey();
     setupPermissions();

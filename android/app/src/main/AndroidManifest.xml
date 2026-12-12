@@ -33,6 +33,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- App Links: https://socialka.onrender.com/?room=КОД открывается в приложении (нужен /.well-known/assetlinks.json на сервере). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="socialka.onrender.com" android:path="/" />
+            </intent-filter>
+
         </activity>
 
         <service

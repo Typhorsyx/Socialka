@@ -2561,6 +2561,32 @@ if (inviteRoomCode) {
   void lookupRoom(roomInput.value);
 }
 
+// The app shell hands over a room code while the page is already open: the Android App Link
+// (MainActivity calls window.socialkaOpenInvite) and the Windows socialka://join/CODE link (preload onInvite).
+const INVITE_CODE_PATTERN = /^[A-Z0-9]{3,16}$/;
+function openInviteCode(rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!INVITE_CODE_PATTERN.test(code)) return;
+  if (!callScreen.hidden) {
+    showRoomToast(t('You are already in a room. Leave it to join another.'));
+    return;
+  }
+  showJoinFormButton.click();
+  roomInput.value = code;
+  void lookupRoom(code);
+}
+window.socialkaOpenInvite = openInviteCode;
+
+// Invite link opened in a Windows browser: offer to continue in the installed desktop app (socialka://).
+const openInAppLink = document.querySelector('#open-in-app');
+if (openInAppLink && inviteRoomCode && !isNativeApp() && !isDesktopApp() && /windows/i.test(navigator.userAgent)) {
+  const appCode = inviteRoomCode.trim().toUpperCase();
+  if (INVITE_CODE_PATTERN.test(appCode)) {
+    openInAppLink.href = `socialka://join/${appCode}`;
+    openInAppLink.hidden = false;
+  }
+}
+
 for (const button of modeButtons) {
   button.addEventListener('click', () => selectAudioMode(button.dataset.audioMode));
 }
@@ -2583,6 +2609,7 @@ document.addEventListener('resume', () => {
 });
 logPc(`native app ${isNativeApp() ? 'yes' : 'no'}`);
 logPc(`desktop app ${isDesktopApp() ? 'yes' : 'no'}`);
+if (isDesktopApp() && window.socialkaDesktop.onInvite) window.socialkaDesktop.onInvite(openInviteCode);
 if (isDesktopApp() && window.socialkaDesktop.onToggleMute) window.socialkaDesktop.onToggleMute(() => toggleMicrophoneMute());
 if (isNativeApp()) {
   const plugin = nativeCallService();

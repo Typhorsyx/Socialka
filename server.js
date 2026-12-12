@@ -5,6 +5,7 @@ const express = require('express');
 const WebSocket = require('ws');
 const { setupAccounts, createLimiter } = require('./accounts');
 const { createFriendHub } = require('./friends');
+const { setupAppLinks } = require('./applinks');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
 const { createRateBucket } = require('./ratelimit');
@@ -287,6 +288,8 @@ app.get('/sw.js', (_req, res) => {
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json').sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
 });
+// Android App Links: ссылка-приглашение открывается в приложении (ANDROID_CERT_SHA256 = отпечаток release.jks).
+setupAppLinks(app);
 // TURN: клиент спрашивает временные данные для relay-соединений (ключи Cloudflare остаются на сервере).
 const iceProvider = createIceProvider();
 const iceHits = new Map();

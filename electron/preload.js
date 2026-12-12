@@ -15,5 +15,6 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   cancelGoogleSignIn: () => ipcRenderer.send('socialka:google-cancel'),
   getScreenSources: () => ipcRenderer.invoke('socialka:screen-sources'),
   selectScreenSource: (selection) => ipcRenderer.invoke('socialka:screen-select', { id: String(selection?.id || ''), audio: selection?.audio === true }),
+  onInvite: (callback) => { ipcRenderer.on('socialka:invite', (event, code) => callback(String(code || ''))); },
   onToggleMute: (callback) => { ipcRenderer.on('socialka:toggle-mute', () => callback()); },
 });
