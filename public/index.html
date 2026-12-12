@@ -147,14 +147,14 @@
             <span id="music-time" class="music-time">0:00 / --:--</span>
           </div>
           <button id="music-tap-start" class="small-action music-tap" type="button" hidden data-i18n>Tap to start the music</button>
-          <label class="music-slider"><span data-i18n>Music volume</span><input id="music-volume" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)" data-i18n-attr="aria-label"></label>
+          <label class="music-slider"><span data-i18n>Music volume</span><input id="music-volume" class="rng-music" data-percent="1" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)" data-i18n-attr="aria-label"><output class="range-value"></output></label>
           <div id="music-controls" class="music-dj-controls" hidden>
             <div class="music-transport">
               <button id="music-prev" class="small-action" type="button" data-i18n>Prev</button>
               <button id="music-play" class="small-action music-play" type="button" data-i18n>Play</button>
               <button id="music-next" class="small-action" type="button" data-i18n>Next</button>
             </div>
-            <input id="music-seek" class="music-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" data-i18n-attr="aria-label" disabled>
+            <input id="music-seek" class="music-seek rng-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek" data-i18n-attr="aria-label" disabled>
           </div>
           <div class="music-section-heading"><h3 data-i18n>Queue</h3><button id="music-clear-queue" class="music-row-action" type="button" data-i18n hidden>Clear</button></div>
           <ol id="music-queue" class="music-list"></ol>
@@ -163,7 +163,7 @@
           <p id="music-pc-hint" class="music-hint" hidden></p>
           <div class="music-section-heading"><h3 data-i18n>My files</h3><button id="music-add-button" class="small-action" type="button" data-i18n>Add music files</button></div>
           <input id="music-file-input" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
-          <label class="music-slider"><span data-i18n>Level for everyone</span><input id="music-send-level" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone" data-i18n-attr="aria-label"></label>
+          <label class="music-slider"><span data-i18n>Level for everyone</span><input id="music-send-level" class="rng-level" data-percent="1" type="range" min="0" max="1" step="0.05" aria-label="Music level sent to everyone" data-i18n-attr="aria-label"><output class="range-value"></output></label>
           <p class="music-hint" data-i18n>Use headphones so the music does not leak into your microphone.</p>
           <p id="music-library-info" class="music-hint"></p>
           <div id="music-library" class="music-list"></div>

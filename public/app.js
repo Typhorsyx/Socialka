@@ -145,6 +145,22 @@ const roomSettingsStatus = document.querySelector('#room-settings-status');
 const roomSettingsMembers = document.querySelector('#room-settings-members');
 const participantsList = document.querySelector('#participants-list');
 const peerDebugStats = document.querySelector('#peer-debug-stats');
+// Sliders: the filled part and the percent label follow the value (CSS reads --fill). Programmatic changes call paintRange().
+function paintRange(input) {
+  if (!input) return;
+  const min = Number(input.min) || 0;
+  const max = Number(input.max);
+  const span = (Number.isFinite(max) ? max : 1) - min;
+  const percent = span > 0 ? Math.min(100, Math.max(0, ((Number(input.value) - min) / span) * 100)) : 0;
+  input.style.setProperty('--fill', `${percent}%`);
+  if (input.dataset.percent) {
+    const out = input.parentElement?.querySelector('.range-value');
+    if (out) out.textContent = `${Math.round(percent)}%`;
+  }
+}
+document.addEventListener('input', (event) => { if (event.target?.matches?.('input[type="range"]')) paintRange(event.target); }, true);
+document.querySelectorAll('input[type="range"]').forEach(paintRange);
+
 const muteButton = document.querySelector('#mute-button');
 const muteLabel = document.querySelector('#mute-label');
 // The label is a span next to the icon; its i18n key follows the state so a language change keeps it right.
@@ -553,6 +569,8 @@ function renderParticipants() {
       volumeName.textContent = t('Volume');
       volume = document.createElement('input');
       volume.type = 'range';
+      volume.className = 'rng-voice';
+      volume.dataset.percent = '1';
       volume.min = '0';
       volume.max = '1';
       volume.step = '0.05';
@@ -564,7 +582,10 @@ function renderParticipants() {
         const audio = remoteAudioByPeer.get(id);
         if (audio) audio.volume = value;
       });
-      volumeControl.append(volumeName, volume);
+      const volumeValue = document.createElement('output');
+      volumeValue.className = 'range-value';
+      volumeControl.append(volumeName, volume, volumeValue);
+      paintRange(volume);
       content.append(volumeControl);
     }
     card.append(avatar, content);

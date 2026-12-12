@@ -535,3 +535,33 @@ body.screen-expanded { overflow: hidden; }
 /* Text that has no point in being selected; fields, chat and the log stay selectable. */
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input, textarea, select, pre, #debug-log, .chat-message, .chat-preview, #active-room, #active-room-name, [contenteditable] { -webkit-user-select: text; user-select: text; }
+
+/* Sliders: each kind has its own look. The filled part comes from --fill (set by paintRange in app.js). */
+input[type="range"].rng-voice, input[type="range"].rng-music, input[type="range"].rng-level, input[type="range"].rng-seek, input[type="range"].rng-screen {
+  -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; --fill: 0%; --h: 6px; --thumb: 16px; --c1: var(--accent); --c2: var(--accent);
+}
+input[type="range"].rng-voice { --c1: #92ecd4; --c2: #8fb4ff; }
+input[type="range"].rng-music { --c1: #8fb4ff; --c2: #b6a2ff; --h: 8px; --thumb: 18px; }
+input[type="range"].rng-level { --c1: #b6a2ff; --c2: #f0a5d8; --h: 4px; --thumb: 14px; }
+input[type="range"].rng-seek { --c1: var(--text-soft); --c2: var(--text-soft); --h: 4px; --thumb: 12px; }
+input[type="range"].rng-screen { --c1: #ffffff; --c2: #ffffff; --h: 4px; --thumb: 12px; }
+.rng-seek:disabled { opacity: .5; cursor: default; }
+input[type="range"].rng-voice::-webkit-slider-runnable-track, input[type="range"].rng-music::-webkit-slider-runnable-track, input[type="range"].rng-level::-webkit-slider-runnable-track,
+input[type="range"].rng-seek::-webkit-slider-runnable-track, input[type="range"].rng-screen::-webkit-slider-runnable-track {
+  height: var(--h); border-radius: 999px; background: linear-gradient(90deg, var(--c1), var(--c2)) 0 / var(--fill) 100% no-repeat, rgba(255, 255, 255, .14);
+}
+input[type="range"].rng-voice::-webkit-slider-thumb, input[type="range"].rng-music::-webkit-slider-thumb, input[type="range"].rng-level::-webkit-slider-thumb,
+input[type="range"].rng-seek::-webkit-slider-thumb, input[type="range"].rng-screen::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((var(--h) - var(--thumb)) / 2); border: 0; border-radius: 50%; background: #f4f2ff; box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+}
+.rng-music::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(182, 162, 255, .28), 0 1px 4px rgba(0, 0, 0, .45); }
+.rng-level::-webkit-slider-thumb, .rng-seek::-webkit-slider-thumb, .rng-screen::-webkit-slider-thumb { border-radius: 4px; width: calc(var(--thumb) * .6); }
+input[type="range"].rng-voice::-moz-range-track, input[type="range"].rng-music::-moz-range-track, input[type="range"].rng-level::-moz-range-track,
+input[type="range"].rng-seek::-moz-range-track, input[type="range"].rng-screen::-moz-range-track { height: var(--h); border-radius: 999px; background: rgba(255, 255, 255, .14); }
+input[type="range"].rng-voice::-moz-range-progress, input[type="range"].rng-music::-moz-range-progress, input[type="range"].rng-level::-moz-range-progress,
+input[type="range"].rng-seek::-moz-range-progress, input[type="range"].rng-screen::-moz-range-progress { height: var(--h); border-radius: 999px; background: var(--c1); }
+input[type="range"].rng-voice::-moz-range-thumb, input[type="range"].rng-music::-moz-range-thumb, input[type="range"].rng-level::-moz-range-thumb,
+input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: #f4f2ff; }
+.range-value { flex: 0 0 auto; min-width: 38px; text-align: right; color: var(--text-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.participant-volume .range-value { min-width: 34px; }
+.screen-volume input[type="range"].rng-screen { width: 70px; }

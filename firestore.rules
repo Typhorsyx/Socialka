@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Clients never touch Firestore: every read and write goes through the server (firebase-admin ignores these rules).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

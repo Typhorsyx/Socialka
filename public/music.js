@@ -942,7 +942,7 @@ function renderMusicProgress() {
   if (state?.live) {
     musicProgressFill.style.width = state.playing ? '100%' : '0%';
     musicTime.textContent = t('Live');
-    if (!playerState.seeking) { musicSeek.max = '0'; musicSeek.value = '0'; }
+    if (!playerState.seeking) { musicSeek.max = '0'; musicSeek.value = '0'; paintRange(musicSeek); }
     return;
   }
   musicProgressFill.style.width = duration > 0 ? `${Math.min(100, position / duration * 100)}%` : '0%';
@@ -950,6 +950,7 @@ function renderMusicProgress() {
   if (!playerState.seeking) {
     musicSeek.max = String(Math.max(0, Math.floor(duration)));
     musicSeek.value = String(Math.floor(position));
+    paintRange(musicSeek);
   }
 }
 
@@ -1084,6 +1085,8 @@ function renderLibrary() {
 if (musicPanel) {
   musicVolumeInput.value = String(musicVolume);
   musicSendLevelInput.value = String(musicSendLevel);
+  paintRange(musicVolumeInput);
+  paintRange(musicSendLevelInput);
 
   // Any tap in the panel unlocks audio playback on this device for later, remotely started tracks.
   musicPanel.addEventListener('click', () => { void resumeSharedAudioContext(); playerPrime(); }, true);

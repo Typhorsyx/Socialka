@@ -150,3 +150,7 @@ The Mute button shows a microphone icon (crossed out while muted) next to its la
 ## Battery and heat
 
 Settings, Advanced has **Keep the screen on during calls**. The screen wake lock is the biggest battery and heat cost of a long call, so in the Android app (which has the microphone foreground service) it is off by default; browsers and iPhone keep it on because they need it to keep the microphone alive. The choice is remembered on the device. The speaking indicator, connection statistics and music progress bar also pause while the page is hidden.
+
+## Sliders
+
+Every slider kind has its own look (`rng-voice`, `rng-music`, `rng-level`, `rng-seek`, `rng-screen` in `style.css`). The filled part and the percent label (0–100%, for voice, music volume and the level sent to everyone) are set by `paintRange()` in `app.js`; call it after changing a slider's value from code. `firestore.rules` holds the Firestore rules (deny everything, the server uses firebase-admin); publish it in Firebase, Firestore, Rules.

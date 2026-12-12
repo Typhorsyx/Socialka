@@ -483,10 +483,12 @@ function screenCreateTile(info) {
   });
   const slider = screenElement('input');
   slider.type = 'range';
+  slider.className = 'rng-screen';
   slider.min = '0';
   slider.max = '1';
   slider.step = '0.05';
   slider.value = String(video.volume);
+  paintRange(slider);
   slider.addEventListener('input', () => {
     video.volume = Number(slider.value);
     screenVolumes.set(peerId, video.volume);
