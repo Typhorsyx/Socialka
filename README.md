@@ -145,6 +145,16 @@ Limits and notes:
 - The Windows app has its own source picker; rebuild it (`npm run dist`) to share from it. Older installed builds can still watch.
 - Use headphones when sharing sound, otherwise the call audio can echo.
 
+## Keeping the free Render server awake
+
+A free Render web service goes to sleep after 15 minutes without inbound traffic (HTTP requests or WebSocket messages; its own outgoing requests do not count) and needs about a minute to wake up. A call keeps it awake by itself, so only idle periods matter. No code is needed: an outside monitor requests `https://socialka.onrender.com/health` every 10 minutes (the answer is the text `ok`; `GET` and `HEAD` both work).
+
+1. Create a free account at UptimeRobot or cron-job.org.
+2. Add an HTTP(S) monitor / cron job for `https://socialka.onrender.com/health`, interval 10 minutes or less (never more than 14).
+3. Optional: in Render → the service → Settings → Health Check Path set `/health`.
+
+Limits to remember: Render gives 750 free instance hours per workspace per month, which is one service running all the time (31 days = 744 h). A second free web service in the same workspace would use up the hours, and then all free services are suspended until the next month. Rooms live in server memory, so a restart still drops them. Render's terms for the free tier can change; check https://render.com/docs/free before relying on this. Test: `node --test test/health.test.js`.
+
 ## Releases (exe, apk, ipa on GitHub)
 
 `npm run release -- patch` (or `minor`, `major`, `1.4.0`) bumps the version in `package.json`, commits, creates the tag `vX.Y.Z` and pushes both. The tag starts `.github/workflows/release.yml`, which builds the Windows installer (`Socialka-Setup-X.exe`), the Android APK (`Socialka-X.apk`) and the unsigned iOS IPA (`Socialka-X-unsigned.ipa`) on GitHub's runners and attaches them to the Release `vX.Y.Z` (https://github.com/Typhorsyx/Socialka/releases). The Android `versionName` and `versionCode` come from the tag (`1.2.3` → code `10203`), the same version goes into the exe and the ipa. "Run workflow" on the Actions page builds the files as artifacts without publishing.

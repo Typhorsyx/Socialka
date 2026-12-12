@@ -379,7 +379,8 @@ server.on('upgrade', (req, socket, head) => {
   acceptUpgrade(wss, req, socket, head);
 });
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/health', (_req, res) => res.type('text').send('ok'));
+// /health отвечают клиенты (экран ожидания) и внешний «будильник» Render; no-store, чтобы ответ не брался из кэша перед сервером.
+app.get('/health', (_req, res) => { res.set('Cache-Control', 'no-store'); res.type('text').send('ok'); });
 
 function send(socket, message) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
