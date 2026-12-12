@@ -68,6 +68,20 @@
     if (old) { try { old.close(); } catch { /* уже закрыт */ } }
   }
 
+  // Закрытие вкладки или приложения: говорим серверу «выхожу» явно, чтобы друзья увидели «офлайн» сразу,
+  // а не после обрыва соединения и проверки heartbeat.
+  function sayBye() {
+    const ws = socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try { ws.send(JSON.stringify({ type: 'bye' })); } catch { /* страница уже закрывается */ }
+  }
+  window.addEventListener('pagehide', sayBye);
+  window.addEventListener('beforeunload', sayBye);
+  // Страница вернулась из кэша (bfcache) после «bye»: соединения уже нет, поднимаем заново.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && currentUid && !socket) { clearTimeout(reconnectTimer); attempt = 0; connect(); }
+  });
+
   function resetState() {
     state = { friends: [], incoming: [], outgoing: [] };
     lastResults = [];

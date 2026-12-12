@@ -154,3 +154,28 @@ test('avatar: версия видна в списках, друзьям онла
   hub.avatarChanged('b', null);
   assert.strictEqual(a.last('avatar').avatar, null);
 });
+
+test('bye: друзья видят «офлайн» сразу, повторный close не дублирует событие, второе соединение держит «онлайн»', async () => {
+  const { connect } = setup();
+  const a = await connect('a');
+  const b = await connect('b');
+  await a.say({ type: 'friend-request', uid: 'b' });
+  await b.say({ type: 'friend-accept', uid: 'a' });
+  const b2 = await connect('b');
+  for (const socket of [b, b2]) socket.close = () => socket.emit('close'); // как настоящий сокет: close() приводит к событию close
+  const presences = () => a.out.filter((message) => message.type === 'presence' && message.uid === 'b');
+  const before = presences().length;
+  // у Бориса два соединения: «bye» с одного не делает его офлайн
+  await b.say({ type: 'bye' });
+  assert.strictEqual(presences().length, before);
+  // «bye» с последнего: офлайн приходит сразу, без отдельного close от сети
+  await b2.say({ type: 'bye' });
+  assert.deepStrictEqual(a.last('presence'), { type: 'presence', uid: 'b', online: false });
+  assert.strictEqual(presences().length, before + 1);
+  // close после bye (сервер сам закрывает сокет) ничего не добавляет
+  b2.emit('close');
+  assert.strictEqual(presences().length, before + 1);
+  // и снова онлайн после нового соединения
+  await connect('b');
+  assert.deepStrictEqual(a.last('presence'), { type: 'presence', uid: 'b', online: true });
+});

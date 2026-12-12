@@ -1071,8 +1071,22 @@ wss.on('connection', (socket) => {
   });
 });
 
+// Комнаты: интервал 25 с (звонок не должен рваться из-за кратковременной тишины сети).
+// Аккаунт и друзья: интервал короче, чтобы статус «офлайн» у друзей появлялся быстро даже при внезапном обрыве
+// (мёртвый сокет снимается за 1–2 интервала, то есть за ~8–16 с вместо ~25–50 с).
+const ACCOUNT_HEARTBEAT_MS = 8000;
+const accountHeartbeatTimer = setInterval(() => {
+  for (const socket of accountWss.clients) {
+    if (socket.isAlive === false) { socket.terminate(); continue; }
+    socket.isAlive = false;
+    if (socket.readyState === WebSocket.OPEN) socket.ping();
+  }
+}, ACCOUNT_HEARTBEAT_MS);
+accountHeartbeatTimer.unref?.();
+wss.on('close', () => clearInterval(accountHeartbeatTimer));
+
 const heartbeatTimer = setInterval(() => {
-  for (const socket of [...wss.clients, ...accountWss.clients]) {
+  for (const socket of wss.clients) {
     if (socket.isAlive === false) {
       console.log(`[ws] terminate heartbeat ${socket.peerId ? String(socket.peerId).slice(0, 12) : 'unjoined'}`);
       socket.terminate();

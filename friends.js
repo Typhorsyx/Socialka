@@ -265,6 +265,8 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
       if (!message || typeof message.type !== 'string') return;
       if (message.type === 'ping') return send(socket, { type: 'pong' });
       if (message.type === 'pong') return;
+      // Клиент закрывает вкладку или приложение: не ждём, пока оборвётся TCP или сработает heartbeat.
+      if (message.type === 'bye') { detach(); try { socket.close?.(1000); } catch { /* уже закрыт */ } return; }
       if (message.type === 'auth') return authenticate(message);
       if (!uid) return send(socket, { type: 'error', code: 'not-authed', ref: message.type });
       if (!allow(uid)) return send(socket, { type: 'error', code: 'rate-limit', ref: message.type });
@@ -285,12 +287,18 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
       }
     });
 
-    socket.on('close', () => {
-      if (!uid) return;
+    // Снимаем сокет с учёта и, если это было последнее соединение пользователя, сразу сообщаем друзьям «офлайн».
+    // Вызывается и по явному «bye», и по close: повторный вызов ничего не делает.
+    let detached = false;
+    function detach() {
+      if (!uid || detached) return;
+      detached = true;
       const set = sockets.get(uid);
       set?.delete(socket);
       if (set && set.size === 0) { sockets.delete(uid); broadcastPresence(uid, false); }
-    });
+    }
+
+    socket.on('close', detach);
   }
 
   function close() { clearInterval(sweepTimer); }
