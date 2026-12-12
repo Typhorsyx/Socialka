@@ -23,12 +23,14 @@
     nickField: $('#account-nick-field'), nickInput: $('#account-nick-input'),
     submit: $('#account-submit'), secondary: $('#account-secondary'), status: $('#account-status'),
     linkA: $('#account-link-a'), linkB: $('#account-link-b'), displayName: $('#display-name'),
-    google: $('#account-google'), divider: $('#account-divider')
+    google: $('#account-google'), divider: $('#account-divider'),
+    avatarField: $('#account-avatar-field'), avatarPreview: $('#account-avatar-preview'), avatarPick: $('#account-avatar-pick'),
+    avatarRemove: $('#account-avatar-remove'), avatarFile: $('#account-avatar-file')
   };
   const PROFILE_CACHE_KEY = 'socialka-profile-cache';
 
   let auth = null;
-  let profile = null; // { email, emailVerified, nick } или null, когда не вошли
+  let profile = null; // { uid, email, emailVerified, nick, avatar } или null, когда не вошли (avatar — номер версии фото или null)
   let view = 'signin';
   let nickEditing = false;
   let busy = false;
@@ -52,8 +54,8 @@
     try {
       response = await fetch(`/api/account${path}`, {
         method,
-        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': body instanceof Blob ? body.type : 'application/json' } : {}) },
+        body: body ? (body instanceof Blob ? body : JSON.stringify(body)) : undefined,
         cache: 'no-store'
       });
     } catch { throw { code: 'network' }; }
@@ -99,12 +101,12 @@
   function readProfileCache(uid) {
     try {
       const saved = JSON.parse(localStorage.getItem(PROFILE_CACHE_KEY) || 'null');
-      return saved && saved.uid === uid && typeof saved.nick === 'string' ? saved : null;
+      return saved && saved.uid === uid && typeof saved.nick === 'string' ? { ...saved, avatar: Number(saved.avatar) || null } : null;
     } catch { return null; }
   }
   function writeProfileCache() {
     try {
-      if (profile?.uid && profile.nick) localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({ uid: profile.uid, nick: profile.nick, email: profile.email || '' }));
+      if (profile?.uid && profile.nick) localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({ uid: profile.uid, nick: profile.nick, email: profile.email || '', avatar: profile.avatar || null }));
       else if (!profile) localStorage.removeItem(PROFILE_CACHE_KEY);
     } catch { /* хранилище может быть недоступно */ }
   }
@@ -120,6 +122,10 @@
     'bad-token': 'Your session has expired. Sign in again.',
     'no-token': 'Your session has expired. Sign in again.',
     'rate-limit': 'Too many requests. Wait a minute.',
+    'avatar-invalid': 'Could not use this image. Try another photo.',
+    'avatar-unreadable': 'Could not use this image. Try another photo.',
+    'too-large': 'Could not use this image. Try another photo.',
+    'avatar-input-too-big': 'The image file is too large.',
     network: 'No connection. Check the internet and try again.'
   };
   function errorText(error) {
@@ -136,6 +142,8 @@
     el.submit.disabled = value;
     el.secondary.disabled = value;
     el.google.disabled = value;
+    el.avatarPick.disabled = value;
+    el.avatarRemove.disabled = value;
   }
 
   // ---------- карточка на главном экране ----------
@@ -147,7 +155,47 @@
     const shown = profile.nick || (profile.loading ? '…' : profile.emailVerified ? t('Choose a nickname') : t('Confirm your email'));
     el.nick.textContent = shown;
     el.email.textContent = profile.email || '';
-    el.avatar.textContent = (profile.nick || profile.email || '?').trim().charAt(0).toUpperCase();
+    window.SocialkaAvatar.fill(el.avatar, { uid: profile.uid, version: profile.avatar, name: profile.nick || profile.email });
+  }
+
+  // Блок «фото» в окне аккаунта: превью, кнопка выбора и (если фото есть) «Убрать фото».
+  function renderAvatarField() {
+    if (!profile) return;
+    window.SocialkaAvatar.fill(el.avatarPreview, { uid: profile.uid, version: profile.avatar, name: profile.nick || profile.email });
+    el.avatarPick.textContent = t(profile.avatar ? 'Change photo' : 'Choose photo');
+    el.avatarRemove.hidden = !profile.avatar;
+  }
+
+  async function uploadAvatar(file) {
+    if (busy || !auth || !file) return;
+    setStatus('');
+    setBusy(true);
+    try {
+      const blob = await window.SocialkaAvatar.prepare(file);
+      const data = await api('PUT', '/avatar', blob);
+      profile = { ...profile, avatar: data.avatar || null };
+      writeProfileCache();
+      renderCard();
+      renderAvatarField();
+      setStatus(t('Photo updated.'), true);
+    } catch (error) { setStatus(errorText(error)); }
+    el.avatarFile.value = '';
+    setBusy(false);
+  }
+
+  async function removeAvatar() {
+    if (busy || !auth || !profile?.avatar) return;
+    setStatus('');
+    setBusy(true);
+    try {
+      await api('DELETE', '/avatar');
+      profile = { ...profile, avatar: null };
+      writeProfileCache();
+      renderCard();
+      renderAvatarField();
+      setStatus(t('Photo removed.'), true);
+    } catch (error) { setStatus(errorText(error)); }
+    setBusy(false);
   }
 
   function applyNickToName() {
@@ -162,11 +210,11 @@
     if (!user.emailVerified) { profile = { uid: user.uid, email: user.email, emailVerified: false, nick: null }; return; }
     try {
       const data = await api('GET', '/me');
-      profile = { uid: user.uid, email: data.email || user.email, emailVerified: true, nick: data.nick || null };
+      profile = { uid: user.uid, email: data.email || user.email, emailVerified: true, nick: data.nick || null, avatar: data.avatar || null };
       writeProfileCache();
     } catch (error) {
       // Нет связи с сервером: показываем, что вошли, но ник пока неизвестен.
-      profile = { uid: user.uid, email: user.email, emailVerified: true, nick: profile?.nick || null };
+      profile = { uid: user.uid, email: user.email, emailVerified: true, nick: profile?.nick || null, avatar: profile?.avatar || null };
       if (error?.code === 'bad-token') setStatus(errorText(error));
     }
     applyNickToName();
@@ -175,7 +223,7 @@
   // ---------- экран входа (sheet) ----------
   function setVisible(element, visible) { element.hidden = !visible; }
 
-  function configure({ title, intro, email, password, passwordNew, nick, submit, secondary, linkA, linkB, google }) {
+  function configure({ title, intro, email, password, passwordNew, nick, avatar, submit, secondary, linkA, linkB, google }) {
     el.title.textContent = t(title);
     el.intro.textContent = intro || '';
     setVisible(el.intro, Boolean(intro));
@@ -188,6 +236,7 @@
     setVisible(el.google, showGoogle);
     setVisible(el.divider, showGoogle);
     setVisible(el.nickField, Boolean(nick));
+    setVisible(el.avatarField, Boolean(avatar));
     setVisible(el.submit, Boolean(submit));
     el.submit.textContent = submit ? t(submit) : '';
     setVisible(el.secondary, Boolean(secondary));
@@ -221,8 +270,9 @@
         linkA: nickEditing ? { label: 'Back', run: () => { nickEditing = false; showView('profile'); } } : { label: 'Sign out', run: signOut } });
       if (!el.nickInput.value) el.nickInput.value = profile?.nick || suggestNick(auth?.currentUser);
     } else if (name === 'profile') {
-      configure({ title: 'Your account', intro: `${profile?.nick || ''} · ${profile?.email || ''}`, secondary: { label: 'Change nickname', run: () => { nickEditing = true; el.nickInput.value = profile?.nick || ''; showView('nick'); } },
+      configure({ title: 'Your account', intro: `${profile?.nick || ''} · ${profile?.email || ''}`, avatar: true, secondary: { label: 'Change nickname', run: () => { nickEditing = true; el.nickInput.value = profile?.nick || ''; showView('nick'); } },
         linkA: { label: 'Sign out', run: signOut } });
+      renderAvatarField();
     }
   }
 
@@ -357,7 +407,7 @@
         await checkVerified(false);
       } else if (view === 'nick') {
         const data = await api('POST', '/nick', { nick: el.nickInput.value });
-        profile = { uid: data.uid, email: data.email, emailVerified: true, nick: data.nick };
+        profile = { uid: data.uid, email: data.email, emailVerified: true, nick: data.nick, avatar: data.avatar || null };
         nickEditing = false;
         renderCard();
         applyNickToName();
@@ -395,6 +445,9 @@
     el.openSignin.addEventListener('click', () => openSheet('signin'));
     el.openProfile.addEventListener('click', () => openSheet());
     el.google.addEventListener('click', signInWithGoogle);
+    el.avatarPick.addEventListener('click', () => { if (!busy) el.avatarFile.click(); });
+    el.avatarFile.addEventListener('change', () => uploadAvatar(el.avatarFile.files?.[0]));
+    el.avatarRemove.addEventListener('click', removeAvatar);
     el.form.addEventListener('submit', submit);
     for (const target of document.querySelectorAll('[data-close-account]')) target.addEventListener('click', closeSheet);
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !el.sheet.hidden) closeSheet(); });

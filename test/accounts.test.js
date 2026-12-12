@@ -2,14 +2,14 @@
 // Запуск: node --test test/accounts.test.js   (нужен только Node 18+, firebase-admin не нужен: используется заглушка)
 const test = require('node:test');
 const assert = require('node:assert');
-const { createAccounts, parseWebConfig, parseServiceAccount, normalizeNick } = require('../accounts');
+const { createAccounts, parseWebConfig, parseServiceAccount, normalizeNick, inspectJpeg } = require('../accounts');
 
 function fakeDb() {
   const data = new Map();
   const ref = (col, id) => ({ col, id, key: `${col}/${id}` });
   const snap = (key) => ({ exists: data.has(key), data: () => structuredClone(data.get(key)) });
   const db = {
-    collection: (col) => ({ doc: (id) => ({ ...ref(col, id), get: async () => snap(`${col}/${id}`) }) }),
+    collection: (col) => ({ doc: (id) => ({ ...ref(col, id), get: async () => snap(`${col}/${id}`), set: async (value, options) => { data.set(`${col}/${id}`, options?.merge ? { ...(data.get(`${col}/${id}`) || {}), ...value } : value); } }) }),
     async runTransaction(fn) {
       const writes = [];
       const tx = {
@@ -75,7 +75,7 @@ test('setupAccounts: модульный загрузчик включает ак
   const { setupAccounts } = require('../accounts');
   const routes = [];
   const app = { get: (p) => routes.push(p), use: (p) => routes.push(p) };
-  const express = { Router: () => ({ use() {}, get() {}, post() {} }), json: () => () => {} };
+  const express = { Router: () => ({ use() {}, get() {}, post() {}, put() {}, delete() {} }), json: () => () => {}, raw: () => () => {} };
   const sa = JSON.stringify({ private_key: 'k', client_email: 'e@x' });
   const web = JSON.stringify({ apiKey: 'a', projectId: 'p', appId: 'i' });
   const log = console.log; const lines = []; console.log = (l) => lines.push(l);
@@ -101,4 +101,111 @@ test('desktop token: только для вошедшего и только дл
   assert.deepStrictEqual(minted, ['a']);
   for (let i = 0; i < 9; i += 1) await accounts.desktopToken(a); // всего 10 в минуту
   await assert.rejects(accounts.desktopToken(a), { status: 429 });
+});
+
+// Минимальный настоящий JPEG нужного размера: SOI, SOF0 с размерами, заполнение, EOI.
+function fakeJpeg(width = 192, height = 192, extra = 40) {
+  const sof = Buffer.from([0xFF, 0xC0, 0x00, 0x0B, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x01, 0x01, 0x11, 0x00]);
+  return Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46]), sof, Buffer.alloc(extra, 7), Buffer.from([0xFF, 0xD9])]);
+}
+
+test('avatar: проверка JPEG', () => {
+  assert.deepStrictEqual(inspectJpeg(fakeJpeg(192, 192)), { width: 192, height: 192 });
+  assert.ok(inspectJpeg(fakeJpeg(256, 128)));
+  assert.strictEqual(inspectJpeg(fakeJpeg(1024, 1024)), null); // слишком большая картинка
+  assert.strictEqual(inspectJpeg(fakeJpeg(8, 8)), null);
+  assert.strictEqual(inspectJpeg(fakeJpeg(192, 192, 50000)), null); // больше 40 КБ
+  assert.strictEqual(inspectJpeg(Buffer.from('<svg onload=alert(1)></svg>'.repeat(3))), null);
+  assert.strictEqual(inspectJpeg(Buffer.concat([fakeJpeg(), Buffer.from('x')])), null); // нет конца JPEG
+  assert.strictEqual(inspectJpeg(Buffer.from([0x89, 0x50, 0x4E, 0x47, ...Buffer.alloc(40)])), null); // PNG
+  assert.strictEqual(inspectJpeg('text'), null);
+});
+
+test('avatar: загрузка, выдача, удаление, оповещение друзей', async () => {
+  const { db, data } = fakeDb();
+  const accounts = createAccounts({ auth, db, webConfig: {} });
+  const events = [];
+  accounts.onAvatarChange = (uid, avatar) => events.push([uid, avatar]);
+  const a = await accounts.authenticate(req('a'));
+  assert.strictEqual((await accounts.getProfile(a)).avatar, null);
+  assert.strictEqual(await accounts.getAvatar('a'), null);
+  const photo = fakeJpeg();
+  const profile = await accounts.setAvatar(a, photo);
+  assert.ok(profile.avatar > 0);
+  assert.deepStrictEqual(events, [['a', profile.avatar]]);
+  assert.ok(Buffer.isBuffer(data.get('users/a').avatar) || data.get('users/a').avatar instanceof Uint8Array);
+  const served = await accounts.getAvatar('a');
+  assert.ok(Buffer.compare(served.bytes, photo) === 0);
+  assert.strictEqual(served.at, profile.avatar);
+  // ник и фото живут в одном документе и не затирают друг друга
+  await accounts.setNick(a, 'Yarik');
+  assert.strictEqual((await accounts.getProfile(a)).avatar, profile.avatar);
+  assert.strictEqual(data.get('users/a').nick, 'Yarik');
+  // чужие байты (не JPEG) не принимаются, документ не меняется
+  await assert.rejects(accounts.setAvatar(a, Buffer.from('<html>'.repeat(20))), { status: 400, code: 'avatar-invalid' });
+  assert.strictEqual((await accounts.getProfile(a)).avatar, profile.avatar);
+  // без подтверждённой почты нельзя
+  const c = await accounts.authenticate(req('c'));
+  await assert.rejects(accounts.setAvatar(c, photo), { status: 403, code: 'email-not-verified' });
+  // удаление
+  assert.strictEqual((await accounts.removeAvatar(a)).avatar, null);
+  assert.strictEqual(await accounts.getAvatar('a'), null);
+  assert.deepStrictEqual(events[events.length - 1], ['a', null]);
+  // ошибка в обработчике оповещения не ломает загрузку
+  accounts.onAvatarChange = () => { throw new Error('boom'); };
+  const log = console.log; console.log = () => {};
+  try { assert.ok((await accounts.setAvatar(a, photo)).avatar); } finally { console.log = log; }
+});
+
+test('avatar: не больше 8 изменений в минуту', async () => {
+  const { db } = fakeDb();
+  const accounts = createAccounts({ auth, db, webConfig: {} });
+  const a = await accounts.authenticate(req('a'));
+  for (let i = 0; i < 8; i += 1) await accounts.setAvatar(a, fakeJpeg());
+  await assert.rejects(accounts.setAvatar(a, fakeJpeg()), { status: 429 });
+});
+
+test('avatar: маршруты PUT / DELETE / GET через настоящий express', async () => {
+  const express = require('express');
+  const { db } = fakeDb();
+  const accounts = createAccounts({ auth, db, webConfig: {}, clientIp: () => '1.2.3.4' });
+  const app = express();
+  accounts.register(app, express);
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/account`;
+  try {
+    const photo = fakeJpeg();
+    const headers = (token, type = 'image/jpeg') => ({ Authorization: `Bearer ${token}`, 'Content-Type': type });
+    // без входа
+    assert.strictEqual((await fetch(`${base}/avatar`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: photo })).status, 401);
+    // не JPEG по типу содержимого
+    assert.strictEqual((await fetch(`${base}/avatar`, { method: 'PUT', headers: headers('a', 'image/png'), body: photo })).status, 400);
+    // слишком большое тело
+    const big = await fetch(`${base}/avatar`, { method: 'PUT', headers: headers('a'), body: Buffer.alloc(60 * 1024, 1) });
+    assert.strictEqual(big.status, 413);
+    assert.strictEqual((await big.json()).error, 'too-large');
+    // нормальная загрузка
+    const put = await fetch(`${base}/avatar`, { method: 'PUT', headers: headers('a'), body: photo });
+    assert.strictEqual(put.status, 200);
+    const profile = await put.json();
+    assert.ok(profile.avatar > 0);
+    // выдача: правильная версия кэшируется надолго, неверная — нет
+    const good = await fetch(`${base}/avatar/a?v=${profile.avatar}`);
+    assert.strictEqual(good.status, 200);
+    assert.strictEqual(good.headers.get('content-type'), 'image/jpeg');
+    assert.match(good.headers.get('cache-control'), /immutable/);
+    assert.ok(Buffer.compare(Buffer.from(await good.arrayBuffer()), photo) === 0);
+    const stale = await fetch(`${base}/avatar/a?v=1`);
+    assert.strictEqual(stale.headers.get('cache-control'), 'no-cache');
+    await stale.arrayBuffer();
+    // нет фото / странный uid
+    assert.strictEqual((await fetch(`${base}/avatar/b`)).status, 404);
+    assert.strictEqual((await fetch(`${base}/avatar/${'x'.repeat(200)}`)).status, 404);
+    assert.strictEqual((await fetch(`${base}/avatar/a%2F..%2Fb`)).status, 404);
+    // удаление: сначала нужен вход
+    assert.strictEqual((await fetch(`${base}/avatar`, { method: 'DELETE' })).status, 401);
+    const del = await fetch(`${base}/avatar`, { method: 'DELETE', headers: { Authorization: 'Bearer a' } });
+    assert.strictEqual((await del.json()).avatar, null);
+    assert.strictEqual((await fetch(`${base}/avatar/a`)).status, 404);
+  } finally { server.close(); }
 });

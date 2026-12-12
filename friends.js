@@ -26,7 +26,7 @@ const pairId = (a, b) => [a, b].sort().join('_');
 function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
   const sockets = new Map(); // uid -> Set<socket>
   const idsCache = new Map(); // uid -> Set<uid друзей>, нужен для рассылки онлайн-статуса
-  const nickCache = new Map(); // uid -> { nick, at }
+  const profileCache = new Map(); // uid -> { nick, avatar, at }
   const invites = new Map(); // id -> приглашение
   const lastInvite = new Map(); // 'от>кому' -> время последнего приглашения
   const inviteAllow = createLimiter(INVITE_MAX_PER_MINUTE, 60000, now);
@@ -38,13 +38,23 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
   const isOnline = (uid) => (sockets.get(uid)?.size || 0) > 0;
   function sendUid(uid, message) { for (const socket of sockets.get(uid) || []) send(socket, message); }
 
-  async function nickOf(uid) {
-    const cached = nickCache.get(uid);
-    if (cached && now() - cached.at < NICK_CACHE_MS) return cached.nick;
+  // avatar — номер версии фото (время загрузки) или null; сами байты по сокету не ходят, клиент берёт их по /api/account/avatar/:uid?v=...
+  async function profileOf(uid) {
+    const cached = profileCache.get(uid);
+    if (cached && now() - cached.at < NICK_CACHE_MS) return cached;
     const snap = await db.collection('users').doc(uid).get();
-    const nick = snap.exists ? snap.data().nick || null : null;
-    nickCache.set(uid, { nick, at: now() });
-    return nick;
+    const data = snap.exists ? snap.data() : null;
+    const entry = { nick: data?.nick || null, avatar: data?.avatar ? (Number(data.avatarAt) || 1) : null, at: now() };
+    profileCache.set(uid, entry);
+    return entry;
+  }
+  const nickOf = async (uid) => (await profileOf(uid)).nick;
+
+  // Вызывается сервером, когда человек сменил или убрал фото: друзьям онлайн сразу приходит новая версия.
+  function avatarChanged(uid, avatar) {
+    const cached = profileCache.get(uid);
+    if (cached) profileCache.set(uid, { ...cached, avatar: avatar || null, at: now() });
+    for (const friendId of idsCache.get(uid) || []) sendUid(friendId, { type: 'avatar', uid, avatar: avatar || null });
   }
 
   async function loadState(uid) {
@@ -52,17 +62,18 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     const entries = await Promise.all(snap.docs.map(async (doc) => {
       const row = doc.data();
       const other = row.users.find((id) => id !== uid);
-      return { row, other, nick: await nickOf(other) };
+      const profile = await profileOf(other);
+      return { row, other, nick: profile.nick, avatar: profile.avatar };
     }));
     const friends = [];
     const incoming = [];
     const outgoing = [];
     const ids = new Set();
-    for (const { row, other, nick } of entries) {
+    for (const { row, other, nick, avatar } of entries) {
       if (!nick) continue;
-      if (row.status === 'accepted') { friends.push({ uid: other, nick, online: isOnline(other) }); ids.add(other); }
-      else if (row.from === uid) outgoing.push({ uid: other, nick });
-      else incoming.push({ uid: other, nick });
+      if (row.status === 'accepted') { friends.push({ uid: other, nick, avatar, online: isOnline(other) }); ids.add(other); }
+      else if (row.from === uid) outgoing.push({ uid: other, nick, avatar });
+      else incoming.push({ uid: other, nick, avatar });
     }
     idsCache.set(uid, ids);
     friends.sort((a, b) => Number(b.online) - Number(a.online) || a.nick.localeCompare(b.nick));
@@ -87,7 +98,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     const snap = await db.collection('nicks').doc(query.normalize('NFC').toLowerCase()).get();
     const targetUid = snap.exists ? snap.data().uid : null;
     if (!targetUid || targetUid === uid) return [];
-    const nick = await nickOf(targetUid);
+    const { nick, avatar } = await profileOf(targetUid);
     if (!nick) return [];
     const pair = await db.collection('friendships').doc(pairId(uid, targetUid)).get();
     let relation = 'none';
@@ -95,7 +106,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
       const row = pair.data();
       relation = row.status === 'accepted' ? 'friend' : row.from === uid ? 'pending-out' : 'pending-in';
     }
-    return [{ uid: targetUid, nick, relation }];
+    return [{ uid: targetUid, nick, avatar, relation }];
   }
 
   async function request(uid, target) {
@@ -143,7 +154,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
 
   // ---------- приглашения в комнату ----------
   const publicInvite = (invite) => ({
-    id: invite.id, from: invite.from, nick: invite.nick, roomCode: invite.roomCode, roomName: invite.roomName,
+    id: invite.id, from: invite.from, nick: invite.nick, avatar: invite.avatar || null, roomCode: invite.roomCode, roomName: invite.roomName,
     hasPassword: invite.hasPassword, expiresInMs: Math.max(0, invite.expiresAt - now())
   });
 
@@ -188,7 +199,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     const pair = await db.collection('friendships').doc(pairId(uid, target)).get();
     if (!pair.exists || pair.data().status !== 'accepted') throw new HubError('not-friends');
     if (!isOnline(target)) throw new HubError('friend-offline');
-    const nick = await nickOf(uid);
+    const { nick, avatar } = await profileOf(uid);
     if (!nick) throw new HubError('profile-incomplete');
     // Всё, что дальше, выполняется без пауз: состояние комнаты проверяем заново, пока шли запросы к базе.
     const info = rooms.member(roomCode, clientId);
@@ -202,7 +213,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     if (invitesFor(target).length >= INVITE_MAX_PENDING) throw new HubError('friend-busy');
     inviteSeq += 1;
     const invite = {
-      id: `${now().toString(36)}${inviteSeq.toString(36)}`, from: uid, to: target, nick,
+      id: `${now().toString(36)}${inviteSeq.toString(36)}`, from: uid, to: target, nick, avatar,
       roomCode: info.code, roomName: info.name, hasPassword: Boolean(info.hasPassword), expiresAt: now() + INVITE_TTL_MS
     };
     invites.set(invite.id, invite);
@@ -232,7 +243,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
         const profile = await accounts.getProfile(user);
         if (!profile.nick) throw new HubError('profile-incomplete');
         uid = user.uid;
-        nickCache.set(uid, { nick: profile.nick, at: now() });
+        profileCache.set(uid, { nick: profile.nick, avatar: profile.avatar || null, at: now() });
         const first = !isOnline(uid);
         if (!sockets.has(uid)) sockets.set(uid, new Set());
         sockets.get(uid).add(socket);
@@ -284,7 +295,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
 
   function close() { clearInterval(sweepTimer); }
 
-  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState, sendInvite, declineInvite, sweepInvites, roomClosed, close };
+  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState, sendInvite, declineInvite, sweepInvites, roomClosed, avatarChanged, close };
 }
 
 module.exports = { createFriendHub, HubError, pairId };

@@ -38,7 +38,7 @@ function setup() {
   }
   const accounts = {
     verifyToken: async (token) => { if (!token) throw Object.assign(new Error('x'), { code: 'no-token' }); const [uid, verified] = String(token).split(':');  return { uid, email: `${uid}@x.com`, emailVerified: verified !== 'unverified' }; },
-    getProfile: async (user) => ({ uid: user.uid, nick: data.get(`users/${user.uid}`)?.nick || null })
+    getProfile: async (user) => { const row = data.get(`users/${user.uid}`); return { uid: user.uid, nick: row?.nick || null, avatar: row?.avatar ? (Number(row.avatarAt) || 1) : null }; }
   };
   const hub = createFriendHub({ db: fakeDb(data), accounts });
   const connect = async (token) => {
@@ -70,7 +70,7 @@ test('search by nick only, exact, email search is closed, never exposes email', 
   const { connect } = setup();
   const a = await connect('a');
   await a.say({ type: 'friends-search', query: 'BORIS', id: 1 });
-  assert.deepStrictEqual(a.last('search-result').results, [{ uid: 'b', nick: 'Boris', relation: 'none' }]);
+  assert.deepStrictEqual(a.last('search-result').results, [{ uid: 'b', nick: 'Boris', avatar: null, relation: 'none' }]);
   await a.say({ type: 'friends-search', query: 'Boris@X.com', id: 2 });
   assert.deepStrictEqual(a.last('search-result').results, []);
   assert.ok(!JSON.stringify(a.out).includes('boris@x.com'));
@@ -88,15 +88,15 @@ test('request, accept, presence, remove', async () => {
   const b = await connect('b');
   await a.say({ type: 'friend-request', uid: 'b' });
   assert.strictEqual(a.last('friend-result').result, 'sent');
-  assert.deepStrictEqual(a.last('friends').outgoing, [{ uid: 'b', nick: 'Boris' }]);
-  assert.deepStrictEqual(b.last('friends').incoming, [{ uid: 'a', nick: 'Anna' }]);
+  assert.deepStrictEqual(a.last('friends').outgoing, [{ uid: 'b', nick: 'Boris', avatar: null }]);
+  assert.deepStrictEqual(b.last('friends').incoming, [{ uid: 'a', nick: 'Anna', avatar: null }]);
   await a.say({ type: 'friend-request', uid: 'b' });
   assert.strictEqual(a.last('friend-result').result, 'exists');
   await a.say({ type: 'friend-accept', uid: 'b' }); // отправитель не может принять свой запрос
   assert.strictEqual(a.last('error').code, 'not-found');
   await b.say({ type: 'friend-accept', uid: 'a' });
-  assert.deepStrictEqual(b.last('friends').friends, [{ uid: 'a', nick: 'Anna', online: true }]);
-  assert.deepStrictEqual(a.last('friends').friends, [{ uid: 'b', nick: 'Boris', online: true }]);
+  assert.deepStrictEqual(b.last('friends').friends, [{ uid: 'a', nick: 'Anna', avatar: null, online: true }]);
+  assert.deepStrictEqual(a.last('friends').friends, [{ uid: 'b', nick: 'Boris', avatar: null, online: true }]);
   b.emit('close');
   assert.deepStrictEqual(a.last('presence'), { type: 'presence', uid: 'b', online: false });
   const b2 = await connect('b');
@@ -135,4 +135,22 @@ test('rate limit', async () => {
   for (let i = 0; i < 45; i += 1) a.emit('message', JSON.stringify({ type: 'friends-get' }));
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.ok(a.out.some((message) => message.code === 'rate-limit'));
+});
+
+test('avatar: версия видна в списках, друзьям онлайн приходит обновление', async () => {
+  const { data, hub, connect } = setup();
+  data.set('users/b', { ...data.get('users/b'), avatar: Buffer.from('x'), avatarAt: 111 });
+  const a = await connect('a:ok');
+  const b = await connect('b:ok');
+  await a.say({ type: 'friends-search', id: 1, query: 'Boris' });
+  assert.strictEqual(a.last('search-result').results[0].avatar, 111); // в поиске есть версия, самих байтов нет
+  await a.say({ type: 'friend-request', uid: 'b' });
+  await b.say({ type: 'friend-accept', uid: 'a' });
+  assert.strictEqual(a.last('friends').friends[0].avatar, 111);
+  assert.strictEqual(b.last('friends').friends[0].avatar, null);
+  // Boris сменил фото: Anna получает свежий номер версии без перезагрузки списка
+  hub.avatarChanged('b', 222);
+  assert.deepStrictEqual(a.last('avatar'), { type: 'avatar', uid: 'b', avatar: 222 });
+  hub.avatarChanged('b', null);
+  assert.strictEqual(a.last('avatar').avatar, null);
 });

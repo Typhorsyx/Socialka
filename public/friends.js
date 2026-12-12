@@ -149,6 +149,10 @@
     } else if (message.type === 'presence') {
       const friend = state.friends.find((item) => item.uid === message.uid);
       if (friend) { friend.online = Boolean(message.online); render(); }
+    } else if (message.type === 'avatar') {
+      // Друг сменил или убрал фото: обновляем версию везде, где он показан.
+      for (const item of [...state.friends, ...state.incoming, ...state.outgoing, ...lastResults]) if (item.uid === message.uid) item.avatar = message.avatar || null;
+      render();
     } else if (message.type === 'search-result') {
       if (message.id !== searchId) return;
       lastResults = message.results || [];
@@ -215,13 +219,16 @@
     el.inviteBox.replaceChildren(...[...invites.values()].map((invite) => {
       const card = document.createElement('div');
       card.className = 'invite-toast';
+      const head = document.createElement('div');
+      head.className = 'invite-toast-head';
       const text = document.createElement('div');
       const title = document.createElement('strong');
       title.textContent = t('{nick} invites you to a room', { nick: invite.nick });
       const sub = document.createElement('small');
       sub.textContent = invite.hasPassword ? `${invite.roomName} · ${t('Password required')}` : invite.roomName;
       text.append(title, sub);
-      card.appendChild(text);
+      head.append(face({ uid: invite.from, nick: invite.nick, avatar: invite.avatar }), text);
+      card.appendChild(head);
       if (busy) {
         const hint = document.createElement('span');
         hint.className = 'invite-toast-hint';
@@ -267,18 +274,31 @@
     return node;
   }
 
-  function row(nick, { online, actions = [], note = '' }) {
-    const node = document.createElement('div');
-    node.className = 'friend-row';
+  // Круглая аватарка (фото или буква). Для друзей на ней маленькая точка: онлайн или нет.
+  function face(person, online) {
+    const wrap = document.createElement('span');
+    wrap.className = 'friend-face';
+    const picture = document.createElement('span');
+    picture.className = 'friend-avatar';
+    picture.setAttribute('aria-hidden', 'true');
+    window.SocialkaAvatar.fill(picture, { uid: person.uid || person.from, version: person.avatar, name: person.nick });
+    wrap.appendChild(picture);
     if (online !== undefined) {
       const dot = document.createElement('span');
       dot.className = `friend-dot${online ? ' online' : ''}`;
       dot.title = online ? t('Online') : t('Offline');
-      node.appendChild(dot);
+      wrap.appendChild(dot);
     }
+    return wrap;
+  }
+
+  function row(person, { online, actions = [], note = '' }) {
+    const node = document.createElement('div');
+    node.className = 'friend-row';
+    node.appendChild(face(person, online));
     const name = document.createElement('span');
     name.className = 'friend-name';
-    name.textContent = nick;
+    name.textContent = person.nick;
     node.appendChild(name);
     const box = document.createElement('div');
     box.className = 'friend-actions';
@@ -302,18 +322,18 @@
   function render() {
     el.results.replaceChildren(...lastResults.map((item) => {
       const relation = relationOf(item.uid, item.relation);
-      if (relation === 'friend') return row(item.nick, { note: t('Already friends') });
-      if (relation === 'pending-out') return row(item.nick, { note: t('Request sent') });
-      if (relation === 'pending-in') return row(item.nick, { actions: [button(t('Accept'), 'accept', () => act('friend-accept', item.uid))] });
-      return row(item.nick, { actions: [button(t('Add'), 'accept', () => act('friend-request', item.uid))] });
+      if (relation === 'friend') return row(item, { note: t('Already friends') });
+      if (relation === 'pending-out') return row(item, { note: t('Request sent') });
+      if (relation === 'pending-in') return row(item, { actions: [button(t('Accept'), 'accept', () => act('friend-accept', item.uid))] });
+      return row(item, { actions: [button(t('Add'), 'accept', () => act('friend-request', item.uid))] });
     }));
-    el.incoming.replaceChildren(...state.incoming.map((item) => row(item.nick, {
+    el.incoming.replaceChildren(...state.incoming.map((item) => row(item, {
       actions: [button(t('Accept'), 'accept', () => act('friend-accept', item.uid)), button(t('Decline'), '', () => act('friend-decline', item.uid))]
     })));
     el.incomingGroup.hidden = !state.incoming.length;
-    el.list.replaceChildren(...state.friends.map((item) => row(item.nick, { online: item.online, actions: [inviteButton(item), removeButton(item.uid)].filter(Boolean) })));
+    el.list.replaceChildren(...state.friends.map((item) => row(item, { online: item.online, actions: [inviteButton(item), removeButton(item.uid)].filter(Boolean) })));
     el.empty.hidden = state.friends.length > 0;
-    el.outgoing.replaceChildren(...state.outgoing.map((item) => row(item.nick, { actions: [button(t('Cancel'), '', () => act('friend-cancel', item.uid))] })));
+    el.outgoing.replaceChildren(...state.outgoing.map((item) => row(item, { actions: [button(t('Cancel'), '', () => act('friend-cancel', item.uid))] })));
     el.outgoingGroup.hidden = !state.outgoing.length;
     el.badge.hidden = !state.incoming.length;
     el.badge.textContent = String(state.incoming.length);
