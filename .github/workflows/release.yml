@@ -57,6 +57,13 @@ jobs:
           java-version: 21
       - run: npm ci --no-audit --no-fund
       - run: npx cap sync android
+      - name: Make the generated Cordova plugins project self-contained
+        run: |
+          F=android/capacitor-cordova-android-plugins/build.gradle
+          if ! grep -q 'cdvPluginPostBuildExtras *=' "$F"; then
+            sed -i '1i ext { cdvPluginPostBuildExtras = [] }' "$F"
+          fi
+          head -3 "$F"
       - name: Build APK
         working-directory: android
         env:
