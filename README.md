@@ -138,3 +138,7 @@ Limits and notes:
 Android signing: without a keystore the APK is debug-signed, and its signature differs between builds, so it cannot be installed over the previous one. Create a keystore once (`keytool -genkeypair -v -keystore release.jks -alias socialka -keyalg RSA -keysize 2048 -validity 10000`), keep it safe, and add the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. The Firebase SHA-1 must be the one of this keystore.
 
 Local `npm run dist` and `gradlew assembleDebug` still work as before; they only do not publish anything.
+
+## Security headers and WebSocket Origin check
+
+Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS (over HTTPS) and a Content-Security-Policy (`security.js`). The CSP starts in **report-only** mode (violations are only printed in the browser console). After checking sign-in and a call, set `CSP_MODE=enforce` on Render to turn it on. WebSocket connections from a foreign `Origin` are refused with 403; add extra allowed origins with `ALLOWED_ORIGINS` (comma-separated). Tests: `node --test test/headers.test.js`.

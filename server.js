@@ -8,6 +8,7 @@ const { createFriendHub } = require('./friends');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
 const { createRateBucket } = require('./ratelimit');
+const { createSecurityHeaders, isOriginAllowed, parseAllowedOrigins } = require('./security');
 
 const MAX_ROOM_SIZE = 8;
 const HOST_GRACE_MS = 30000;
@@ -44,6 +45,10 @@ const SCREEN_RATE_WINDOW_MS = 10000;
 const SCREEN_RATE_MAX = 20;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
+app.disable('x-powered-by');
+app.use(createSecurityHeaders());
+// Доп. разрешённые Origin для WebSocket (через запятую), если клиент открывается с другого адреса, чем сервер.
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ noServer: true, maxPayload: ROOM_MAX_PAYLOAD });
 const rooms = new Map();
@@ -340,6 +345,7 @@ function rejectUpgrade(socket, status, text, reason, ip) {
 }
 function acceptUpgrade(wsServer, req, socket, head) {
   const ip = clientIp(req);
+  if (!isOriginAllowed(req.headers.origin, req.headers.host, ALLOWED_ORIGINS)) return rejectUpgrade(socket, 403, 'Forbidden', `origin ${String(req.headers.origin).slice(0, 80).replace(/[\r\n]/g, ' ')}`, ip);
   if (totalConnections >= MAX_CONNECTIONS) return rejectUpgrade(socket, 503, 'Service Unavailable', 'total', ip);
   if ((connectionsByIp.get(ip) || 0) >= MAX_CONNECTIONS_PER_IP) return rejectUpgrade(socket, 429, 'Too Many Requests', 'per-ip', ip);
   wsServer.handleUpgrade(req, socket, head, (ws) => {
