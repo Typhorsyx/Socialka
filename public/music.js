@@ -235,8 +235,19 @@ const musicListen = { ctx: null, gain: null, dest: null, el: null, sources: new 
 // Android app: Web Audio plays straight to the device. The detour "MediaStreamDestination -> <audio>" puts the music
 // on a second audio clock, which on phones shows up as pitch changes and micro-pauses. Other platforms (and a chosen
 // speaker, which only an <audio> element can target) keep the element path.
+// Chrome-type browsers on a computer also use the direct path: through the <audio> element the music could sound
+// "like over the phone" (only loud parts audible) while the microphone is open. The Windows app keeps the element path.
+// To compare by hand: localStorage.setItem('socialka-music-output', 'element' | 'direct'), then reload (remove the key for the default).
 function musicDirectOutput() {
-  try { return isNativeApp() && /android/i.test(navigator.userAgent) && !selectedSpeakerId; } catch { return false; }
+  try {
+    if (selectedSpeakerId) return false;
+    let preference = '';
+    try { preference = localStorage.getItem('socialka-music-output') || ''; } catch { /* Storage is optional. */ }
+    if (preference === 'element') return false;
+    if (preference === 'direct') return true;
+    if (isNativeApp()) return /android/i.test(navigator.userAgent);
+    return /Chrome\//.test(navigator.userAgent) && !window.socialkaDesktop;
+  } catch { return false; }
 }
 
 function musicDestroyListenGraph() {
