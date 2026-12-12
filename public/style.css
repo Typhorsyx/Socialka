@@ -522,3 +522,16 @@ body.screen-expanded { overflow: hidden; }
   .app-shell.screen-active .screen-video { max-height: calc(100vh - 150px); }
 }
 @media (prefers-reduced-motion: reduce) { .screen-spinner { animation: none; } }
+
+/* call bar: icon + label */
+.call-action { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.call-action svg { flex: none; }
+#mute-button .icon-mic-off { display: none; }
+#mute-button[aria-pressed="true"] .icon-mic { display: none; }
+#mute-button[aria-pressed="true"] .icon-mic-off { display: block; }
+.muted-icon { color: var(--warn); filter: none; opacity: 1; }
+.muted-icon svg { display: block; }
+
+/* Text that has no point in being selected; fields, chat and the log stay selectable. */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, select, pre, #debug-log, .chat-message, .chat-preview, #active-room, #active-room-name, [contenteditable] { -webkit-user-select: text; user-select: text; }

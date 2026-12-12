@@ -3,7 +3,7 @@ const http = require('http');
 const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
-const { setupAccounts } = require('./accounts');
+const { setupAccounts, createLimiter } = require('./accounts');
 const { createFriendHub } = require('./friends');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
@@ -301,7 +301,13 @@ app.get('/api/ice', async (req, res) => {
   if (iceHits.size > 5000) iceHits.clear();
   res.json(await iceProvider.get());
 });
+// Лимит на проверку комнаты по коду: иначе коды можно перебирать (30 запросов в минуту с одного IP).
+const roomLookupAllow = createLimiter(30, 60000);
 app.get('/api/rooms/:code', (req, res) => {
+  if (!roomLookupAllow(clientIp(req))) {
+    res.set('Cache-Control', 'no-store');
+    return res.status(429).json({ error: 'Too many requests.' });
+  }
   const roomCode = normalizeRoomCode(req.params.code || '');
   const room = rooms.get(roomCode);
   res.set('Cache-Control', 'no-store');
@@ -475,7 +481,7 @@ function joinMessage(room, member, peers, resumed, created = false) {
     roomCode: room.code,
     peerId: member.peerId,
     name: member.name,
-    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name })),
+    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true })),
     firstPeerId: room.members.keys().next().value || member.peerId,
     resumed,
     settings: publicRoomSettings(room),
@@ -650,10 +656,10 @@ function handleJoinRoom(socket, message) {
   if (lostScreen) member.screen = null;
   send(socket, joinMessage(room, member, peers, resumed && !restarted));
   if (!resumed || restarted) {
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, firstPeerId: room.members.keys().next().value });
   } else if (wasDisconnected && peers.length) {
     // Peers may have discarded an old connection while this session was away.
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value, resumed: true });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, firstPeerId: room.members.keys().next().value, resumed: true });
   }
   broadcastRoomSettings(room);
   broadcastMusic(room);
@@ -716,6 +722,16 @@ function handleRoomSettings(socket, message) {
   if (!summaries.length) { summaries.push('Room settings saved.'); summaryItems.push({ code: 'saved' }); }
   console.log(`[room] settings ${room.code} ${String(member.peerId).slice(0, 12)} ${summaries.join(' ')}`);
   broadcastRoomSettings(room, summaries.join(' '), member.peerId, summaryItems);
+}
+
+// Участник включил или выключил свой микрофон: остальные показывают у него значок «замьючен». Звук от этого не меняется.
+function handleMute(socket, message) {
+  const context = socketMember(socket);
+  if (!context || typeof message.muted !== 'boolean') return;
+  const { room, member } = context;
+  if ((member.muted === true) === message.muted) return;
+  member.muted = message.muted;
+  for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-muted', peerId: member.peerId, muted: member.muted });
 }
 
 function handleKick(socket, message) {
@@ -1010,6 +1026,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'join') return handleJoinRoom(socket, message);
     if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
     if (message.type === 'kick') return handleKick(socket, message);
+    if (message.type === 'mute') return handleMute(socket, message);
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
     if (message.type === 'music-cmd') return handleMusicCmd(socket, message);

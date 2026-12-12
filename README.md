@@ -142,3 +142,7 @@ Local `npm run dist` and `gradlew assembleDebug` still work as before; they only
 ## Security headers and WebSocket Origin check
 
 Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS (over HTTPS) and a Content-Security-Policy (`security.js`). The CSP starts in **report-only** mode (violations are only printed in the browser console). After checking sign-in and a call, set `CSP_MODE=enforce` on Render to turn it on. WebSocket connections from a foreign `Origin` are refused with 403; add extra allowed origins with `ALLOWED_ORIGINS` (comma-separated). Tests: `node --test test/headers.test.js`.
+
+## Mute indicator and call bar
+
+The Mute button shows a microphone icon (crossed out while muted) next to its label, Leave call has an icon too. Everybody in the room sees a crossed-out microphone next to a participant who muted themselves: the client sends `{type:'mute', muted}`, the server keeps the flag on the member and relays `peer-muted` (and includes `muted` in the peer list for people who join later). It is only an indicator, audio is still muted on the sender's side. `/api/rooms/:code` is limited to 30 requests per minute per IP. Tests: `node --test test/mute.test.js`.

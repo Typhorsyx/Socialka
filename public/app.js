@@ -146,6 +146,30 @@ const roomSettingsMembers = document.querySelector('#room-settings-members');
 const participantsList = document.querySelector('#participants-list');
 const peerDebugStats = document.querySelector('#peer-debug-stats');
 const muteButton = document.querySelector('#mute-button');
+const muteLabel = document.querySelector('#mute-label');
+// The label is a span next to the icon; its i18n key follows the state so a language change keeps it right.
+function setMuteLabel(muted) {
+  const key = muted ? 'Unmute' : 'Mute';
+  muteLabel.dataset.i18nKey = key;
+  muteLabel.textContent = t(key);
+}
+
+function createMutedBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'muted-icon';
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', t('Microphone muted'));
+  badge.title = t('Microphone muted');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '16', height: '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(name, value);
+  for (const d of ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z', 'M19 11a7 7 0 0 1-14 0M12 18v3', 'M4 4l16 16']) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  badge.append(svg);
+  return badge;
+}
 const leaveButton = document.querySelector('#leave-button');
 const rejoinButton = document.querySelector('#rejoin-button');
 const debugToggle = document.querySelector('#debug-toggle');
@@ -513,15 +537,7 @@ function renderParticipants() {
       you.textContent = t('You');
       details.append(you);
     }
-    if (participant.isLocal && participant.muted) {
-      const muted = document.createElement('span');
-      muted.className = 'muted-icon';
-      muted.setAttribute('role', 'img');
-      muted.setAttribute('aria-label', t('Microphone muted'));
-      muted.title = t('Microphone muted');
-      muted.textContent = '🔇';
-      details.append(muted);
-    }
+    if (participant.muted) details.append(createMutedBadge());
     const state = document.createElement('small');
     state.className = 'participant-state';
     const connectionState = connectionStateKey(participant.isLocal ? 'You' : (participant.connectionState || 'Waiting for connection'));
@@ -710,7 +726,8 @@ function setMicrophoneMuted(muted) {
   if (!localStream) return;
   localStream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
   muteButton.setAttribute('aria-pressed', String(muted));
-  muteButton.textContent = t(muted ? 'Unmute' : 'Mute');
+  setMuteLabel(muted);
+  send({ type: 'mute', muted });
   updateLocalParticipant();
   const localEntry = Array.from(participants.entries()).find(([, participant]) => participant.isLocal);
   if (localEntry && !muted) updateParticipantCountAndSpeaking(localEntry[0], false);
@@ -1861,13 +1878,15 @@ async function handleSignal(message) {
         ...(preserveParticipants && previous ? previous : {}),
         name: typeof peer === 'string' ? t('Guest') : (peer.name || t('Guest')),
         isLocal: false,
-        muted: false,
+        muted: typeof peer === 'object' && peer.muted === true,
         connectionState: preserveParticipants && previous?.connectionState
           ? previous.connectionState
           : 'Connecting'
       });
     }
     renderParticipants();
+    // After a reconnect the server may not know our state: tell it if the microphone is muted.
+    if (participants.get(localPeerId)?.muted) send({ type: 'mute', muted: true });
     musicApplyRoomMusic(message.music);
     screenApplyScreens(message.screens, message.screenMax, true);
     chatApplyHistory(message.chat);
@@ -1891,13 +1910,20 @@ async function handleSignal(message) {
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
     clearTimeout(peerLeftTimers.get(peerId));
     peerLeftTimers.delete(peerId);
-    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, muted: false, speaking: false, connectionState: 'Connecting' });
+    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, muted: message.muted === true, speaking: false, connectionState: 'Connecting' });
     renderParticipants();
     const existingConnection = peerConnections.get(peerId);
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
     if (existingConnection?.connectionState === 'connected') return;
     if (!existingConnection) createPeerConnection(peerId);
     else retryIceRestart(peerId, existingConnection);
+  } else if (message.type === 'peer-muted') {
+    const mutedPeer = participants.get(message.peerId);
+    if (mutedPeer && !mutedPeer.isLocal) {
+      mutedPeer.muted = message.muted === true;
+      if (mutedPeer.muted) mutedPeer.speaking = false;
+      renderParticipants();
+    }
   } else if (message.type === 'room-settings') {
     roomSettings = message.settings || roomSettings;
     updateRoomHeading();
@@ -2178,7 +2204,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   statsLine.textContent = '';
   dropoutStatsLine.textContent = 'loss — · jitter — ms · buffer — ms · concealed —%';
   muteButton.setAttribute('aria-pressed', 'false');
-  muteButton.textContent = t('Mute');
+  setMuteLabel(false);
   desktopReportState();
   rejoinButton.hidden = true;
   rejoinButton.disabled = false;
@@ -2473,7 +2499,7 @@ function refreshLanguage() {
   if (roomSettings) renderRoomSettingsPanel(false);
   setServerStatus(lastServerStatus);
   setAudioStatus(lastAudioStatus.text, lastAudioStatus.state);
-  muteButton.textContent = t(muteButton.getAttribute('aria-pressed') === 'true' ? 'Unmute' : 'Mute');
+  setMuteLabel(muteButton.getAttribute('aria-pressed') === 'true');
   updateInviteButtons();
   setupPhoneCallHint();
   void refreshAudioDevices();
