@@ -5,8 +5,11 @@
 // The tag starts .github/workflows/release.yml, which builds exe/apk/ipa and publishes the GitHub Release.
 const { execFileSync } = require('node:child_process');
 
-const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', shell: process.platform === 'win32', ...opts });
-const out = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', shell: process.platform === 'win32' }).trim();
+// On Windows only npm (npm.cmd) needs a shell; git must NOT go through one, or a message
+// like "Release v1.1.0" is split into separate arguments.
+const needsShell = (cmd) => process.platform === 'win32' && cmd === 'npm';
+const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', shell: needsShell(cmd), ...opts });
+const out = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', shell: needsShell(cmd) }).trim();
 
 const bump = process.argv[2];
 if (!bump || !/^(patch|minor|major|\d+\.\d+\.\d+)$/.test(bump)) {
