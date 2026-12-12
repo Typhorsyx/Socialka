@@ -30,7 +30,7 @@ function buildCsp(directives = CSP_DIRECTIVES) {
 
 const PERMISSIONS_POLICY = [
   'microphone=(self)', 'display-capture=(self)', 'fullscreen=(self)', 'picture-in-picture=(self)', 'autoplay=(self)',
-  'camera=()', 'geolocation=()', 'payment=()', 'usb=()', 'serial=()', 'bluetooth=()'
+  'geolocation=()', 'payment=()', 'usb=()', 'serial=()', 'bluetooth=()'
 ].join(', ');
 
 function createSecurityHeaders(env = process.env) {
