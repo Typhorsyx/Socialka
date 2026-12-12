@@ -8,7 +8,8 @@
     "start": "node server.js",
     "electron": "electron electron/main.js",
     "dist": "electron-builder --win",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "clean": "node scripts/clean.js"
   },
   "engines": {
     "node": ">=18"
