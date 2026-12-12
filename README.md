@@ -130,3 +130,11 @@ Limits and notes:
 - Android/iOS apps and mobile browsers can only watch.
 - The Windows app has its own source picker; rebuild it (`npm run dist`) to share from it. Older installed builds can still watch.
 - Use headphones when sharing sound, otherwise the call audio can echo.
+
+## Releases (exe, apk, ipa on GitHub)
+
+`npm run release -- patch` (or `minor`, `major`, `1.4.0`) bumps the version in `package.json`, commits, creates the tag `vX.Y.Z` and pushes both. The tag starts `.github/workflows/release.yml`, which builds the Windows installer (`Socialka-Setup-X.exe`), the Android APK (`Socialka-X.apk`) and the unsigned iOS IPA (`Socialka-X-unsigned.ipa`) on GitHub's runners and attaches them to the Release `vX.Y.Z` (https://github.com/Typhorsyx/Socialka/releases). The Android `versionName` and `versionCode` come from the tag (`1.2.3` → code `10203`), the same version goes into the exe and the ipa. "Run workflow" on the Actions page builds the files as artifacts without publishing.
+
+Android signing: without a keystore the APK is debug-signed, and its signature differs between builds, so it cannot be installed over the previous one. Create a keystore once (`keytool -genkeypair -v -keystore release.jks -alias socialka -keyalg RSA -keysize 2048 -validity 10000`), keep it safe, and add the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. The Firebase SHA-1 must be the one of this keystore.
+
+Local `npm run dist` and `gradlew assembleDebug` still work as before; they only do not publish anything.
