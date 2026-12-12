@@ -790,6 +790,7 @@ function createAnalyser(key, stream) {
 function startSpeakingMonitor() {
   clearInterval(speakingTimer);
   speakingTimer = setInterval(() => {
+    if (document.hidden) return; // nobody sees the speaking rings: save the battery
     const now = performance.now();
     for (const [key, state] of analysers) {
       const participantId = key === 'local'
@@ -1463,8 +1464,20 @@ function schedulePeerRecovery(peerId, connection, state) {
   }, delay));
 }
 
+// Keeping the screen on is the biggest heat and battery cost of a long call. The Android app has a foreground service
+// that holds the call alive, so there it is off by default; browsers and iPhone keep it on (they need it for the microphone).
+const KEEP_SCREEN_KEY = 'socialka-keep-screen-on';
+function keepScreenOnWanted() {
+  let saved = '';
+  try { saved = localStorage.getItem(KEEP_SCREEN_KEY) || ''; } catch { /* Storage is optional. */ }
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  return !(isNativeApp() && /android/i.test(navigator.userAgent));
+}
+
 async function acquireWakeLock() {
   if (!roomCode || manuallyLeaving) return;
+  if (!keepScreenOnWanted()) return;
   if (!('wakeLock' in navigator) || !navigator.wakeLock?.request) {
     logPc('screen wake lock unsupported');
     return;
@@ -1558,6 +1571,7 @@ async function logPeerStats(peerId, connection) {
 function startPeerDiagnostics() {
   clearInterval(diagnosticStatsTimer);
   diagnosticStatsTimer = setInterval(() => {
+    if (document.hidden) return;
     for (const [peerId, connection] of peerConnections) void logPeerStats(peerId, connection);
   }, 10000);
 }
@@ -1576,6 +1590,7 @@ function getNegotiatedOpusFmtp(connection) {
 }
 
 async function updateDropoutDiagnostics() {
+  if (document.hidden) return;
   const inboundRows = [];
   const peerRows = [];
   for (const [peerId, connection] of peerConnections) {
@@ -2102,6 +2117,7 @@ function openSocket() {
 }
 
 async function updateAudioStats() {
+  if (document.hidden) return; // the statistics are only shown on screen
   const codecNames = [];
   const channelCounts = [];
   const roundTrips = [];
@@ -2412,6 +2428,14 @@ roomInput.addEventListener('input', () => { void lookupRoom(roomInput.value); })
 roomInput.addEventListener('blur', () => { void lookupRoom(roomInput.value); });
 
 muteButton.addEventListener('click', toggleMicrophoneMute);
+const keepScreenCheckbox = document.querySelector('#keep-screen-on');
+if (keepScreenCheckbox) {
+  keepScreenCheckbox.checked = keepScreenOnWanted();
+  keepScreenCheckbox.addEventListener('change', () => {
+    try { localStorage.setItem(KEEP_SCREEN_KEY, keepScreenCheckbox.checked ? '1' : '0'); } catch { /* Storage is optional. */ }
+    if (keepScreenCheckbox.checked) void acquireWakeLock(); else void releaseWakeLock();
+  });
+}
 allowBackgroundButton.addEventListener('click', () => { void openBatterySettings(); });
 dismissBatteryHintButton.addEventListener('click', dismissBatteryHint);
 

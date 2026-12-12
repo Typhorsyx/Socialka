@@ -935,7 +935,7 @@ function musicCurrentState() {
 // ---------- rendering ----------
 
 function renderMusicProgress() {
-  if (!musicPanel || !roomCode) return;
+  if (!musicPanel || !roomCode || document.hidden || !musicPanel.open) return;
   const state = musicCurrentState();
   const duration = state?.duration || 0;
   const position = state?.position || 0;

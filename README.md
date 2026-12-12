@@ -146,3 +146,7 @@ Every response carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Refer
 ## Mute indicator and call bar
 
 The Mute button shows a microphone icon (crossed out while muted) next to its label, Leave call has an icon too. Everybody in the room sees a crossed-out microphone next to a participant who muted themselves: the client sends `{type:'mute', muted}`, the server keeps the flag on the member and relays `peer-muted` (and includes `muted` in the peer list for people who join later). It is only an indicator, audio is still muted on the sender's side. `/api/rooms/:code` is limited to 30 requests per minute per IP. Tests: `node --test test/mute.test.js`.
+
+## Battery and heat
+
+Settings, Advanced has **Keep the screen on during calls**. The screen wake lock is the biggest battery and heat cost of a long call, so in the Android app (which has the microphone foreground service) it is off by default; browsers and iPhone keep it on because they need it to keep the microphone alive. The choice is remembered on the device. The speaking indicator, connection statistics and music progress bar also pause while the page is hidden.
