@@ -13,5 +13,7 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   setState: (state) => ipcRenderer.send('socialka:state', { inCall: state?.inCall === true, muted: state?.muted === true }),
   googleSignIn: (lang) => ipcRenderer.invoke('socialka:google-sign-in', String(lang || '')),
   cancelGoogleSignIn: () => ipcRenderer.send('socialka:google-cancel'),
+  getScreenSources: () => ipcRenderer.invoke('socialka:screen-sources'),
+  selectScreenSource: (selection) => ipcRenderer.invoke('socialka:screen-select', { id: String(selection?.id || ''), audio: selection?.audio === true }),
   onToggleMute: (callback) => { ipcRenderer.on('socialka:toggle-mute', () => callback()); },
 });

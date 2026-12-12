@@ -167,10 +167,35 @@ function setupPermissions() {
 // Захват звука ПК (этап E3): клиент вызывает getDisplayMedia({ video, audio }), а мы без диалога
 // отдаём экран (видео почти не используется) и системный звук Windows (loopback).
 // restrictOwnAudio из клиента (Electron 43.4+) исключает из захвата звук самого приложения, то есть голоса звонка.
+// Показ экрана в комнате: клиент рисует свой выбор источника (в Electron нет встроенного окна выбора),
+// присылает выбранный id через socialka:screen-select, затем вызывает getDisplayMedia, а обработчик ниже
+// отдаёт именно этот источник (один раз и только в течение нескольких секунд).
+const SCREEN_SELECT_TTL_MS = 20000;
+const SCREEN_SOURCE_ID = /^(screen|window):[0-9]+:[0-9]+$/;
+let pendingScreenShare = null;
+
+function consumePendingScreenShare() {
+  const pending = pendingScreenShare;
+  pendingScreenShare = null;
+  return pending && Date.now() - pending.at < SCREEN_SELECT_TTL_MS ? pending : null;
+}
+
 function setupSystemAudioCapture() {
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
-      if (process.platform !== 'win32' || !request.audioRequested || !isAppUrl(request.securityOrigin || '')) { callback(null); return; }
+      if (!isAppUrl(request.securityOrigin || '')) { callback(null); return; }
+      const pending = consumePendingScreenShare();
+      if (pending) {
+        const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+        const source = sources.find((item) => item.id === pending.id);
+        if (!source) { callback(null); return; }
+        const streams = { video: source };
+        // Звук системы (loopback) есть только в Windows; restrictOwnAudio из клиента убирает из него голоса звонка.
+        if (pending.audio && request.audioRequested && process.platform === 'win32') streams.audio = 'loopback';
+        callback(streams);
+        return;
+      }
+      if (process.platform !== 'win32' || !request.audioRequested) { callback(null); return; }
       const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
       if (!sources.length) { callback(null); return; }
       callback({ video: sources[0], audio: 'loopback' });
@@ -178,6 +203,26 @@ function setupSystemAudioCapture() {
       console.warn(`display media request failed: ${error?.message || error}`);
       try { callback(null); } catch (ignored) { /* уже отвечено */ }
     }
+  });
+
+  ipcMain.handle('socialka:screen-sources', async (event) => {
+    if (!isAppUrl(event.senderFrame?.url || '')) return [];
+    const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true });
+    return sources
+      .filter((source) => SCREEN_SOURCE_ID.test(source.id) && (source.id.startsWith('screen:') || source.name))
+      .map((source) => ({
+        id: source.id,
+        name: source.name,
+        kind: source.id.startsWith('screen:') ? 'screen' : 'window',
+        thumbnail: source.thumbnail && !source.thumbnail.isEmpty() ? source.thumbnail.toDataURL() : '',
+        icon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : ''
+      }));
+  });
+
+  ipcMain.handle('socialka:screen-select', (event, selection) => {
+    if (!isAppUrl(event.senderFrame?.url || '') || !selection || typeof selection.id !== 'string' || !SCREEN_SOURCE_ID.test(selection.id)) return false;
+    pendingScreenShare = { id: selection.id, audio: selection.audio === true, at: Date.now() };
+    return true;
   });
 }
 

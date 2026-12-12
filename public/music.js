@@ -324,7 +324,9 @@ async function getVoiceStats(connection) {
   const parts = peerParts.get(connection);
   if (!parts?.music) return report;
   const excluded = new Set();
-  for (const target of [parts.music.receiver, parts.music.sender]) {
+  // The sound of a shared screen travels on its own audio transceiver and must not count as voice either.
+  const targets = [parts.music.receiver, parts.music.sender, ...screenAudioStatsTargets(connection)];
+  for (const target of targets) {
     try {
       const sub = await target.getStats();
       for (const [id, stat] of sub) if (/rtp$/.test(stat.type)) excluded.add(id);

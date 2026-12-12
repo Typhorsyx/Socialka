@@ -14,9 +14,11 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/i18n.js" defer></script>
+  <script src="/screen-core.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/rejoin.js" defer></script>
   <script src="/music.js" defer></script>
+  <script src="/screen.js" defer></script>
   <script src="/chat.js" defer></script>
   <script src="/account.js" defer></script>
   <script src="/friends.js" defer></script>
@@ -96,6 +98,10 @@
 
     <section id="call-screen" class="panel call-panel" aria-labelledby="call-title" hidden>
       <h1 id="call-title" class="visually-hidden" data-i18n>In the call</h1>
+      <section id="screen-stage" class="screen-stage" hidden aria-label="Shared screens" data-i18n-attr="aria-label">
+        <div id="screen-tiles" class="screen-tiles"></div>
+      </section>
+      <div class="call-main">
       <div class="call-top">
         <p class="room-label"><span id="active-room-name"></span><small><span data-i18n>Code</span> <strong id="active-room"></strong></small></p>
         <span id="status-pill" class="status-pill connecting"><span class="status-pill-dot"></span><span id="status-pill-text">Connecting</span></span>
@@ -109,6 +115,24 @@
         </div>
       </div>
       <p id="room-toast" class="room-toast" role="status" aria-live="polite"></p>
+      <section id="screen-local" class="screen-local" hidden>
+        <div class="screen-local-head"><span class="screen-live-dot"></span><strong data-i18n>You are sharing your screen</strong></div>
+        <div class="screen-local-body">
+          <video id="screen-local-preview" class="screen-local-preview" muted playsinline autoplay></video>
+          <div class="screen-local-info">
+            <p id="screen-local-stats" class="screen-local-stats" aria-live="off"></p>
+            <p id="screen-local-warning" class="screen-local-warning" role="status" hidden></p>
+            <div class="mode-picker" role="radiogroup" aria-label="Picture priority" data-i18n-attr="aria-label">
+              <button class="mode-option" type="button" role="radio" data-screen-mode="detail" aria-checked="true" data-i18n>Clarity</button>
+              <button class="mode-option" type="button" role="radio" data-screen-mode="motion" aria-checked="false" data-i18n>Smoothness</button>
+            </div>
+            <div class="screen-local-actions">
+              <button id="screen-change" class="small-action" type="button" data-i18n>Change window</button>
+              <button id="screen-stop" class="small-action danger" type="button" data-i18n>Stop sharing</button>
+            </div>
+          </div>
+        </div>
+      </section>
       <div class="section-head"><h2 class="participants-heading" data-i18n>Participants</h2><span id="participant-count" class="participant-count">1 participant</span></div>
       <div id="participants-list" class="participants-list" aria-label="Participants" data-i18n-attr="aria-label"></div>
       <details id="music-panel" class="music-panel">
@@ -155,10 +179,15 @@
       <p id="phone-call-hint" class="phone-call-hint" hidden></p>
       <button id="rejoin-button" class="rejoin-button" type="button" data-i18n hidden>Rejoin</button>
       <div id="remote-audios" class="remote-audios" aria-hidden="true"></div>
+      </div>
       <div class="call-bar">
         <button id="chat-open" class="chat-open" type="button" aria-label="Chat" data-i18n-attr="aria-label">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12Z"/></svg>
           <span id="chat-badge" class="chat-badge" hidden>0</span>
+        </button>
+        <button id="screen-share-button" class="screen-share-button" type="button" aria-pressed="false" aria-label="Share screen" title="Share screen" hidden>
+          <svg class="icon-share" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13V8.5M9.6 10.8 12 8.4l2.4 2.4"/></svg>
+          <svg class="icon-stop" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><rect x="9.5" y="7.5" width="5" height="5" rx="1"/></svg>
         </button>
         <button id="mute-button" class="secondary-button" type="button" aria-pressed="false" data-i18n>Mute</button>
         <button id="leave-button" class="leave-button" type="button" data-i18n>Leave call</button>
@@ -179,6 +208,29 @@
           <button id="chat-send" class="chat-send" type="button" aria-label="Send" data-i18n-attr="aria-label">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
           </button>
+        </div>
+      </section>
+    </div>
+
+    <div id="screen-picker" class="settings-overlay" hidden>
+      <div class="settings-backdrop" data-close-screen-picker></div>
+      <section class="settings-sheet screen-picker-sheet" role="dialog" aria-modal="true" aria-labelledby="screen-picker-title">
+        <div class="settings-heading">
+          <h2 id="screen-picker-title" data-i18n>Choose what to share</h2>
+          <button id="screen-picker-close" class="settings-close" type="button" aria-label="Close" data-i18n-attr="aria-label">×</button>
+        </div>
+        <div class="settings-scroll">
+          <div class="mode-picker" role="radiogroup" aria-label="Choose what to share" data-i18n-attr="aria-label">
+            <button class="mode-option selected" type="button" role="radio" data-screen-tab="screen" aria-checked="true" data-i18n>Screens</button>
+            <button class="mode-option" type="button" role="radio" data-screen-tab="window" aria-checked="false" data-i18n>Windows</button>
+          </div>
+          <div id="screen-picker-grid" class="screen-picker-grid"></div>
+          <label class="check-row"><input id="screen-picker-audio" type="checkbox" checked><span data-i18n>Share computer sound</span></label>
+          <p id="screen-picker-hint" class="settings-hint" role="status"></p>
+          <div class="screen-picker-actions">
+            <button id="screen-picker-cancel" class="secondary-button" type="button" data-i18n>Cancel</button>
+            <button id="screen-picker-start" class="primary-button" type="button" disabled data-i18n>Start sharing</button>
+          </div>
         </div>
       </section>
     </div>
@@ -229,6 +281,18 @@
               <p class="settings-hint" data-i18n>If words get cut off or the sound crackles, choose Stable.</p>
             </div>
             <p id="audio-settings-status" class="settings-status" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="settings-screen-group" class="settings-group" hidden>
+            <h3 data-i18n>Screen sharing</h3>
+            <span class="buffer-label" data-i18n>Picture priority</span>
+            <div class="mode-picker" role="radiogroup" aria-label="Picture priority" data-i18n-attr="aria-label">
+              <button class="mode-option" type="button" role="radio" data-screen-mode="detail" aria-checked="true" data-i18n>Clarity</button>
+              <button class="mode-option" type="button" role="radio" data-screen-mode="motion" aria-checked="false" data-i18n>Smoothness</button>
+            </div>
+            <p class="settings-hint" data-i18n>Clarity: sharp text for documents, code and slides. Smoothness: fluid motion for video and games, needs a faster connection.</p>
+            <label class="check-row"><input id="screen-audio-default" type="checkbox"><span data-i18n>Share computer sound with the screen</span></label>
+            <p id="screen-audio-hint" class="settings-hint"></p>
           </section>
 
           <section id="settings-room-group" class="settings-group" hidden>

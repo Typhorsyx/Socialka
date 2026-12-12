@@ -36,6 +36,12 @@ const CHAT_RATE_MAX = 6;
 const WS_RATE_BURST = Number(process.env.WS_RATE_BURST) || 300;
 const WS_RATE_PER_SEC = Number(process.env.WS_RATE_PER_SEC) || 50;
 const WS_RATE_MAX_DROPS = Number(process.env.WS_RATE_MAX_DROPS) || 200;
+// Демонстрация экрана: сам поток идёт напрямую между участниками (как голос и музыка), сервер хранит только
+// «кто сейчас показывает экран» и пересылает просьбу зрителя «не присылай мне картинку» (screen-watch).
+// Показывать экран может каждый; одновременно в комнате не больше MAX_SCREEN_SHARES показов (у каждого показа своя нагрузка на сеть).
+const MAX_SCREEN_SHARES = Math.max(1, Math.floor(Number(process.env.MAX_SCREEN_SHARES)) || 4);
+const SCREEN_RATE_WINDOW_MS = 10000;
+const SCREEN_RATE_MAX = 20;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 const server = http.createServer(app);
@@ -157,6 +163,20 @@ function publicMusic(room) {
 
 function broadcastMusic(room) {
   const message = { type: 'music', music: publicMusic(room) };
+  for (const member of onlineMembers(room)) send(member.socket, message);
+}
+
+// Список показов экрана в комнате: только peerId, наличие звука и время начала (названия окон не передаются).
+function publicScreens(room) {
+  const list = [];
+  for (const member of room.members.values()) {
+    if (member.screen) list.push({ peerId: member.peerId, audio: member.screen.audio, startedAt: member.screen.startedAt });
+  }
+  return list.sort((a, b) => a.startedAt - b.startedAt);
+}
+
+function broadcastScreens(room) {
+  const message = { type: 'screens', screens: publicScreens(room), max: MAX_SCREEN_SHARES };
   for (const member of onlineMembers(room)) send(member.socket, message);
 }
 
@@ -366,6 +386,8 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   const member = room.members.get(peerId);
   if (!member) return;
   clearTimeout(member.disconnectTimer);
+  const hadScreen = Boolean(member.screen);
+  member.screen = null;
   room.members.delete(peerId);
   if (member.socket) {
     member.socket.roomCode = null;
@@ -384,6 +406,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   const hostSummary = transferHostIfNeeded(room);
   broadcastRoomSettings(room, hostSummary);
   broadcastMusic(room);
+  if (hadScreen) broadcastScreens(room);
 }
 
 function removeFromRoom(socket, reason = 'leave') {
@@ -451,6 +474,8 @@ function joinMessage(room, member, peers, resumed, created = false) {
     resumed,
     settings: publicRoomSettings(room),
     music: publicMusic(room),
+    screens: publicScreens(room),
+    screenMax: MAX_SCREEN_SHARES,
     chat: room.chat
   };
 }
@@ -614,6 +639,9 @@ function handleJoinRoom(socket, message) {
   // The app was closed and reopened: the old audio connections are dead, so everyone builds new ones.
   const restarted = resumed && message.fresh === true;
   if (restarted) for (const peer of peers) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'leave' });
+  // The app was reopened: whatever this person was sharing before is gone.
+  const lostScreen = restarted && Boolean(member.screen);
+  if (lostScreen) member.screen = null;
   send(socket, joinMessage(room, member, peers, resumed && !restarted));
   if (!resumed || restarted) {
     for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, firstPeerId: room.members.keys().next().value });
@@ -623,6 +651,7 @@ function handleJoinRoom(socket, message) {
   }
   broadcastRoomSettings(room);
   broadcastMusic(room);
+  if (lostScreen) broadcastScreens(room);
   musicResyncPlayer(room, member);
   console.log(`[room] join ${roomCode} ${String(member.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
 }
@@ -879,6 +908,59 @@ function handleMusicEnded(socket, message, failed) {
   broadcastMusic(room);
 }
 
+// Screen sharing. A person starts or stops sharing; the picture itself goes peer to peer.
+function screenRateLimited(socket) {
+  const now = Date.now();
+  socket.screenTimes = (socket.screenTimes || []).filter((time) => now - time < SCREEN_RATE_WINDOW_MS);
+  if (socket.screenTimes.length >= SCREEN_RATE_MAX) return true;
+  socket.screenTimes.push(now);
+  return false;
+}
+
+function handleScreenStart(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before sharing your screen.' });
+  const { room, member } = context;
+  if (screenRateLimited(socket)) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  const audio = message.audio === true;
+  if (!member.screen) {
+    const active = Array.from(room.members.values()).filter((candidate) => candidate.screen).length;
+    if (active >= MAX_SCREEN_SHARES) {
+      send(socket, { type: 'screens', screens: publicScreens(room), max: MAX_SCREEN_SHARES });
+      return send(socket, { type: 'error', code: 'screen-limit', message: `Only ${MAX_SCREEN_SHARES} people can share their screen at the same time.`, params: { max: MAX_SCREEN_SHARES } });
+    }
+    member.screen = { audio, startedAt: Date.now() };
+  } else {
+    // Already sharing: this only updates the sound flag (the person switched to another window).
+    if (member.screen.audio === audio) return;
+    member.screen.audio = audio;
+  }
+  console.log(`[screen] start ${room.code} ${String(member.peerId).slice(0, 12)} audio=${audio}`);
+  broadcastScreens(room);
+}
+
+function handleScreenStop(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (!member.screen) return;
+  member.screen = null;
+  console.log(`[screen] stop ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastScreens(room);
+}
+
+// A viewer asks the sharer to stop (or resume) sending the picture to them; the sharer's browser does the rest.
+function handleScreenWatch(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (typeof message.target !== 'string' || typeof message.watching !== 'boolean') return;
+  if (screenRateLimited(socket)) return;
+  const target = room.members.get(message.target);
+  if (!target?.socket || !target.screen || target === member) return;
+  send(target.socket, { type: 'screen-watch', from: member.peerId, watching: message.watching });
+}
+
 wss.on('connection', (socket) => {
   socket.peerId = randomUUID();
   socket.roomCode = null;
@@ -929,6 +1011,9 @@ wss.on('connection', (socket) => {
     if (message.type === 'music-state') return handleMusicState(socket, message);
     if (message.type === 'music-ended') return handleMusicEnded(socket, message, false);
     if (message.type === 'music-error') return handleMusicEnded(socket, message, true);
+    if (message.type === 'screen-start') return handleScreenStart(socket, message);
+    if (message.type === 'screen-stop') return handleScreenStop(socket);
+    if (message.type === 'screen-watch') return handleScreenWatch(socket, message);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');

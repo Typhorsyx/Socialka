@@ -42,27 +42,66 @@ const PLAYBACK_BUFFER_MS = { low: 0, balanced: 150, stable: 300 };
 const MUSIC_BITRATE = 128000;
 // Music tolerates a deeper receive buffer: it keeps NetEq from speeding up / slowing down the sound on shaky mobile networks.
 const MUSIC_JITTER_MS = 500;
-// connection -> { mic, music } transceivers. Order matters: both sides create mic first, music second.
+// connection -> { mic, music, screenVideo, screenAudio } transceivers.
+// Order matters: the offerer creates them as mic, music, screen video, screen audio, and the answerer matches them
+// by kind and position. They all exist from the first offer on and are fed with replaceTrack (null = nothing is sent),
+// so music and screen sharing never need a new negotiation; the screen ones are sendrecv, so everybody can share at once.
 const peerParts = new WeakMap();
 
-// The offerer adds the music transceiver; the answerer adopts the one that arrived in the offer.
+// The offerer adds the extra transceivers; the answerer adopts the ones that arrived in the offer.
 function ensureMusicTransceiver(connection, canCreate) {
   const parts = peerParts.get(connection);
   if (!parts) return null;
   if (parts.music) return parts.music;
-  let transceiver = connection.getTransceivers().find((item) => item !== parts.mic && item.receiver.track?.kind === 'audio');
-  if (transceiver) {
+  const others = connection.getTransceivers().filter((item) => item !== parts.mic);
+  const audios = others.filter((item) => item.receiver.track?.kind === 'audio');
+  const videos = others.filter((item) => item.receiver.track?.kind === 'video');
+  const adopt = (transceiver, stream) => {
+    if (!transceiver) return null;
     transceiver.direction = 'sendrecv';
-    try { transceiver.sender.setStreams?.(musicSignalStream); } catch { /* setStreams is optional. */ }
+    try { transceiver.sender.setStreams?.(stream); } catch { /* setStreams is optional. */ }
+    return transceiver;
+  };
+  let music = null;
+  if (audios.length) {
+    music = adopt(audios[0], musicSignalStream);
+    parts.screenAudio = adopt(audios[1], screenSignalStream);
+    parts.screenVideo = adopt(videos[0], screenSignalStream);
   } else if (canCreate) {
-    transceiver = connection.addTransceiver('audio', { direction: 'sendrecv', streams: [musicSignalStream] });
+    music = connection.addTransceiver('audio', { direction: 'sendrecv', streams: [musicSignalStream] });
+    try {
+      parts.screenVideo = connection.addTransceiver('video', { direction: 'sendrecv', streams: [screenSignalStream] });
+      parts.screenAudio = connection.addTransceiver('audio', { direction: 'sendrecv', streams: [screenSignalStream] });
+    } catch (error) {
+      // No video support: calls and music keep working, only screen sharing is unavailable with this peer.
+      logPc(`screen transceivers failed error=${error?.message || 'unknown error'}`);
+      parts.screenVideo = null;
+      parts.screenAudio = null;
+    }
   }
-  if (!transceiver) return null;
-  parts.music = transceiver;
+  if (!music) return null;
+  parts.music = music;
+  if (parts.screenVideo) screenSetCodecPreferences(parts.screenVideo);
   musicOnTransceiversReady(connection);
-  return transceiver;
+  screenOnTransceiversReady(connection);
+  return music;
 }
 const musicSignalStream = new MediaStream();
+const screenSignalStream = new MediaStream();
+
+// Which extra transceiver an incoming track belongs to. On the answering side ontrack can fire before
+// ensureMusicTransceiver has stored them, so fall back to the same kind-and-position rule it uses.
+function classifyExtraTransceiver(connection, transceiver) {
+  const parts = peerParts.get(connection);
+  if (!parts || !transceiver || transceiver === parts.mic) return null;
+  if (transceiver === parts.music) return 'music';
+  if (transceiver === parts.screenVideo) return 'screenVideo';
+  if (transceiver === parts.screenAudio) return 'screenAudio';
+  const others = connection.getTransceivers().filter((item) => item !== parts.mic);
+  if (transceiver.receiver.track?.kind === 'video') return others.filter((item) => item.receiver.track?.kind === 'video').indexOf(transceiver) === 0 ? 'screenVideo' : null;
+  const index = others.filter((item) => item.receiver.track?.kind === 'audio').indexOf(transceiver);
+  return index === 0 ? 'music' : (index === 1 ? 'screenAudio' : null);
+}
 
 const joinScreen = document.querySelector('#join-screen');
 const callScreen = document.querySelector('#call-screen');
@@ -459,6 +498,15 @@ function renderParticipants() {
       djBadge.textContent = '♪';
       details.append(djBadge);
     }
+    if (screenIsSharing(id)) {
+      const screenBadge = document.createElement('span');
+      screenBadge.className = 'participant-screen';
+      screenBadge.textContent = '🖥';
+      screenBadge.setAttribute('role', 'img');
+      screenBadge.setAttribute('aria-label', t('Sharing their screen'));
+      screenBadge.title = t('Sharing their screen');
+      details.append(screenBadge);
+    }
     if (participant.isLocal) {
       const you = document.createElement('span');
       you.className = 'participant-you';
@@ -783,7 +831,7 @@ function speakerSelectionSupported() {
 
 async function applySpeakerOutput(deviceId = selectedSpeakerId) {
   if (!speakerSelectionSupported()) return;
-  const targets = new Set([...remoteAudioByPeer.values(), ...(typeof musicOutputElements !== 'undefined' ? musicOutputElements : [])]);
+  const targets = new Set([...remoteAudioByPeer.values(), ...(typeof musicOutputElements !== 'undefined' ? musicOutputElements : []), ...(typeof screenOutputElements !== 'undefined' ? screenOutputElements : [])]);
   await Promise.all(Array.from(targets, (audio) => audio.setSinkId(deviceId || '')));
 }
 
@@ -1049,7 +1097,9 @@ function mungeOpusSdp(sdp) {
   const result = lines.slice(0, starts[0] ?? lines.length);
   starts.forEach((startIndex, position) => {
     const section = lines.slice(startIndex, starts[position + 1] ?? lines.length);
-    result.push(...(section[0].startsWith('m=audio') ? mungeOpusSection(section) : section));
+    if (section[0].startsWith('m=audio')) result.push(...mungeOpusSection(section));
+    else if (section[0].startsWith('m=video')) result.push(...mungeVideoSection(section, { startKbps: 1000 }));
+    else result.push(...section);
   });
   return result.join('\r\n');
 }
@@ -1097,6 +1147,8 @@ function musicBitrateForRoom() {
 
 function refreshAudioBitrates(except = null) {
   for (const connection of peerConnections.values()) if (connection !== except) void applyAudioBitrate(connection);
+  // The number of people in the room is also what splits the screen-sharing bitrate.
+  screenOnPeersChanged();
 }
 
 async function applyAudioBitrate(connection, mode = selectedMode) {
@@ -1626,7 +1678,7 @@ function createPeerConnection(peerId) {
   // The microphone must be added with addTrack: only such transceivers are matched with an incoming offer.
   const micSender = connection.addTrack(localStream.getAudioTracks()[0], localStream);
   const micTransceiver = connection.getTransceivers().find((item) => item.sender === micSender);
-  peerParts.set(connection, { mic: micTransceiver, music: null });
+  peerParts.set(connection, { mic: micTransceiver, music: null, screenVideo: null, screenAudio: null });
   applyPlaybackBuffer(connection);
   applyAudioBitrate(connection);
   refreshAudioBitrates(connection);
@@ -1641,7 +1693,9 @@ function createPeerConnection(peerId) {
     const parts = peerParts.get(connection);
     if (parts && event.transceiver && event.transceiver !== parts.mic) {
       applyPlaybackBuffer(connection);
-      musicHandleRemoteTrack(peerId, event);
+      const extra = classifyExtraTransceiver(connection, event.transceiver);
+      if (extra === 'screenVideo' || extra === 'screenAudio') screenHandleRemoteTrack(peerId, event, extra);
+      else if (extra === 'music') musicHandleRemoteTrack(peerId, event);
       return;
     }
     const { streams } = event;
@@ -1736,6 +1790,7 @@ async function makeOffer(peerId) {
 const SERVER_ERROR_KEYS = {
   'room-full': 'This room is full (maximum {max} people).',
   'queue-full': 'The queue is full (maximum {max} tracks).',
+  'screen-limit': 'Only {max} people can share their screen at the same time.',
   'limit-too-small': 'The limit cannot be lower than the current {count} participants.'
 };
 
@@ -1814,6 +1869,7 @@ async function handleSignal(message) {
     }
     renderParticipants();
     musicApplyRoomMusic(message.music);
+    screenApplyScreens(message.screens, message.screenMax, true);
     chatApplyHistory(message.chat);
     if (hadConnectedAudio) audioLost = false;
     if (!audioLost) rejoinButton.hidden = true;
@@ -1866,6 +1922,10 @@ async function handleSignal(message) {
     await musicOnControl(message);
   } else if (message.type === 'music-notice') {
     musicOnNotice(message);
+  } else if (message.type === 'screens') {
+    screenApplyScreens(message.screens, message.max, false);
+  } else if (message.type === 'screen-watch') {
+    screenOnWatch(message.from, message.watching === true);
   } else if (message.type === 'kicked') {
     const reason = t('The host removed you from this room.');
     forgetLastRoom();
@@ -1898,6 +1958,7 @@ async function handleSignal(message) {
     const removePeer = () => {
       peerLeftTimers.delete(peerId);
       musicRemoveRemote(peerId);
+      screenRemovePeer(peerId);
       disconnectAnalyser(peerId);
       peerConnections.get(peerId)?.close();
       peerConnections.delete(peerId);
@@ -1920,6 +1981,7 @@ async function handleSignal(message) {
     }
   } else if (message.type === 'error') {
     const errorMessage = errorText(message);
+    if (message.code === 'screen-limit') screenOnLimit();
     if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = errorMessage;
     else joinStatus.textContent = errorMessage;
     showRoomToast(errorMessage);
@@ -2089,6 +2151,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
     }
   }
   musicResetForCall();
+  screenResetForCall();
   if (typeof chatReset === 'function') chatReset();
   closePeerConnections();
   for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
@@ -2416,6 +2479,7 @@ function refreshLanguage() {
   void refreshAudioDevices();
   if (typeof renderMusic === 'function') { renderMusic(); renderQueue(); renderLibrary(); }
   if (typeof chatRender === 'function') chatRender();
+  if (typeof screenRefreshLanguage === 'function') screenRefreshLanguage();
 }
 onLanguageChange(refreshLanguage);
 updateInviteButtons();

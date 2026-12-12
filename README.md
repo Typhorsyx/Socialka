@@ -116,3 +116,17 @@ Firebase console setup: Authentication, Sign-in method, enable **Google** (choos
 ## Google sign-in in the Android app (stage G2)
 
 The Android app (Capacitor, loads the live site) signs in with Google through the native plugin `@capacitor-firebase/authentication` (`skipNativeAuth: true` in `capacitor.config.json`): the plugin shows the system Google account chooser and returns an ID token, `public/account.js` passes it to the same Firebase JS sign-in as in the browser. An APK built without the plugin simply does not show the Google button. Setup: Firebase console, Project settings, add an Android app with package `com.typhorsyx.socialka`, add the SHA-1 and SHA-256 of every keystore that signs APKs (`cd android; .\gradlew signingReport`), then download `google-services.json` into `android/app/`. Then `npm install -D @capacitor-firebase/authentication firebase`, `npx cap sync android` and rebuild the APK. `rgcfaIncludeGoogle = true` in `android/variables.gradle` turns on the Google provider of the plugin.
+
+## Screen sharing
+
+Every participant of a room can share their screen (the **Share** button on the call bar). Several people can share at once; the server limits it with `MAX_SCREEN_SHARES` (default 4). Viewers see the shared screens as tiles above the participants: click a tile to focus it, expand, go fullscreen, open Picture-in-Picture, switch 1:1/Fit, change the volume or stop watching (then the sharer stops sending the picture to you).
+
+How it works: the first offer of every pair already contains two extra transceivers (screen video and screen audio), so starting or stopping a share is only `replaceTrack` — no renegotiation, no glare. The server only keeps the list of sharers (`screens` messages) and relays `screen-watch`.
+
+Quality: **Clarity** (text, code, slides: up to 1440p/30) or **Smoothness** (video, games: up to 1080p/60), switchable during the share. The bitrate budget is split between the viewers and the resolution/frame rate drop step by step; VP9 is preferred, with a faster start bitrate. Logic and tests: `public/screen-core.js`, `node --test test/screen-core.test.js test/screen.test.js`.
+
+Limits and notes:
+- The network is a full mesh, so the sharer uploads one stream per viewer. For large rooms an SFU would be needed.
+- Android/iOS apps and mobile browsers can only watch.
+- The Windows app has its own source picker; rebuild it (`npm run dist`) to share from it. Older installed builds can still watch.
+- Use headphones when sharing sound, otherwise the call audio can echo.
