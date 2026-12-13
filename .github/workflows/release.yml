@@ -73,15 +73,17 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          # Maven Central sometimes answers 429 (too many requests) to shared GitHub runners: retry
+          gw() { for i in 1 2 3 4; do ./gradlew "$@" && return 0; echo "::warning::Gradle failed (attempt $i), retrying in $((i*45))s"; sleep $((i*45)); done; return 1; }
           PROPS="-PappVersionName=${{ needs.version.outputs.version }} -PappVersionCode=${{ needs.version.outputs.code }}"
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            ./gradlew assembleRelease $PROPS
+            gw assembleRelease $PROPS
             SRC=$(ls app/build/outputs/apk/release/*.apk | head -1)
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: building a debug-signed APK. Its signature changes between builds, so it cannot be installed over a previous one."
-            ./gradlew assembleDebug $PROPS
+            gw assembleDebug $PROPS
             SRC=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           fi
           mkdir -p ../out
