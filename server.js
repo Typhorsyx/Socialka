@@ -1,6 +1,6 @@
 const path = require('path');
 const http = require('http');
-const { randomUUID, randomBytes, randomInt, scryptSync, timingSafeEqual } = require('crypto');
+const { randomUUID, randomBytes, randomInt, scrypt, timingSafeEqual } = require('crypto');
 const express = require('express');
 const WebSocket = require('ws');
 const { setupAccounts, createLimiter } = require('./accounts');
@@ -28,6 +28,8 @@ const ACCOUNT_MAX_PAYLOAD = 8 * 1024;
 const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 300;
 const MAX_CONNECTIONS_PER_IP = Number(process.env.MAX_CONNECTIONS_PER_IP) || 20;
 const TRUSTED_PROXY_HOPS = Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS) || 1);
+// Создание комнат: с одного IP не чаще N в минуту (комната с паролем ещё и считает хеш).
+const ROOM_CREATE_PER_MIN = Math.max(1, Math.floor(Number(process.env.ROOM_CREATE_PER_MIN)) || 6);
 const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
@@ -80,15 +82,20 @@ function sanitizeRoomName(value, roomCode) {
   return cleaned || `Room ${roomCode}`;
 }
 
-function makePasswordHash(password) {
+// scrypt считается в пуле потоков (не блокирует сервер: раньше scryptSync замирал на ~30 мс при каждой проверке).
+function scryptAsync(password, salt) {
+  return new Promise((resolve, reject) => scrypt(password, salt, 64, (error, key) => (error ? reject(error) : resolve(key))));
+}
+
+async function makePasswordHash(password) {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, 64);
+  const hash = await scryptAsync(password, salt);
   return { salt: salt.toString('hex'), hash: hash.toString('hex') };
 }
 
-function verifyPassword(password, stored) {
+async function verifyPassword(password, stored) {
   if (!stored) return true;
-  const candidate = scryptSync(password, Buffer.from(stored.salt, 'hex'), 64);
+  const candidate = await scryptAsync(password, Buffer.from(stored.salt, 'hex'));
   return timingSafeEqual(candidate, Buffer.from(stored.hash, 'hex'));
 }
 
@@ -318,6 +325,7 @@ app.get('/api/ice', async (req, res) => {
 });
 // Лимит на проверку комнаты по коду: иначе коды можно перебирать (30 запросов в минуту с одного IP).
 const roomLookupAllow = createLimiter(30, 60000);
+const roomCreateAllow = createLimiter(ROOM_CREATE_PER_MIN, 60000);
 app.get('/api/rooms/:code', (req, res) => {
   if (!roomLookupAllow(clientIp(req))) {
     res.set('Cache-Control', 'no-store');
@@ -534,7 +542,7 @@ function createRoomRecord(code, options, hostId) {
     code,
     name: sanitizeRoomName(options.name, code),
     maxParticipants: options.maxParticipants,
-    password: options.password ? makePasswordHash(options.password) : null,
+    password: options.passwordHash || null,
     passwordFailures: [],
     locked: false,
     defaultMode: options.defaultMode,
@@ -578,7 +586,7 @@ function ensureClientId(socket, message) {
   socket.clientId = supplied && supplied.length <= 128 ? supplied : randomUUID();
 }
 
-function handleCreateRoom(socket, message) {
+function handleCreateRoom(socket, message, passwordHash = null) {
   if (socket.roomCode) return send(socket, { type: 'error', code: 'invalid-input', message: 'Leave the current room before creating another.' });
   const memberError = validateMemberInput(message);
   if (memberError) return send(socket, { type: 'error', code: 'invalid-input', message: memberError });
@@ -617,16 +625,21 @@ function handleCreateRoom(socket, message) {
     return;
   }
 
+  const password = typeof message.password === 'string' ? message.password.trim() : '';
+  if (password && password.length < PASSWORD_MIN_LENGTH) return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be at least 4 characters.' });
+  if (!passwordHash) {
+    // Первый проход: лимит считаем один раз, до дорогого хеша.
+    if (!roomCreateAllow(socket.remoteIp || 'unknown')) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+    if (password) return { hash: password };
+  }
   let code = generateRoomCode();
   while (rooms.has(code)) code = generateRoomCode();
   socket.peerId = randomUUID();
   socket.displayName = sanitizeDisplayName(message.name || '');
-  const password = typeof message.password === 'string' ? message.password.trim() : '';
-  if (password && password.length < PASSWORD_MIN_LENGTH) return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be at least 4 characters.' });
   const room = createRoomRecord(code, {
     name: message.roomName === undefined ? '' : message.roomName,
     maxParticipants: message.maxParticipants,
-    password,
+    passwordHash,
     defaultMode: message.defaultMode
   }, socket.peerId);
 
@@ -646,7 +659,7 @@ function handleCreateRoom(socket, message) {
   console.log(`[room] create ${code} ${String(socket.peerId).slice(0, 12)}`);
 }
 
-function handleJoinRoom(socket, message) {
+function handleJoinRoom(socket, message, check = null) {
   const memberError = validateMemberInput(message);
   if (memberError) return send(socket, { type: 'error', code: 'invalid-input', message: memberError });
   const rawCode = typeof message.roomCode === 'string' ? message.roomCode.trim() : '';
@@ -676,7 +689,13 @@ function handleJoinRoom(socket, message) {
       const password = typeof message.password === 'string' ? message.password.trim() : '';
       room.passwordFailures = room.passwordFailures.filter((time) => Date.now() - time < ROOM_PASSWORD_FAIL_WINDOW_MS);
       if (password && room.passwordFailures.length >= ROOM_PASSWORD_FAIL_LIMIT) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords for this room. Try again in a few minutes.' });
-      if (!password || !verifyPassword(password, room.password)) {
+      let passwordOk = false;
+      if (password) {
+        // Хеш считается асинхронно: просим обёртку проверить пароль и вызвать нас ещё раз (все проверки выше пройдут заново).
+        if (!check || check.stored !== room.password) return { verify: { password, stored: room.password } };
+        passwordOk = check.ok;
+      }
+      if (!passwordOk) {
         if (password) room.passwordFailures.push(Date.now());
         socket.failedPasswordAttempts += 1;
         if (socket.failedPasswordAttempts >= PASSWORD_ATTEMPT_LIMIT) socket.passwordBlockedUntil = Date.now() + PASSWORD_COOLDOWN_MS;
@@ -743,7 +762,7 @@ function handleJoinRoom(socket, message) {
   console.log(`[room] join ${roomCode} ${String(member.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
 }
 
-function handleRoomSettings(socket, message) {
+function handleRoomSettings(socket, message, hashed = null) {
   const context = socketMember(socket);
   if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before changing settings.' });
   const { room, member } = context;
@@ -777,7 +796,8 @@ function handleRoomSettings(socket, message) {
     if (message.passwordAction === 'set') {
       if (typeof message.password !== 'string' || !message.password.trim() || message.password.trim().length > 128) return send(socket, { type: 'error', code: 'invalid-input', message: 'Enter a password of 1 to 128 characters.' });
       if (message.password.trim().length < PASSWORD_MIN_LENGTH) return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be at least 4 characters.' });
-      nextPassword = makePasswordHash(message.password.trim());
+      if (!hashed) return { hash: message.password.trim() };
+      nextPassword = hashed;
     }
     if (message.passwordAction === 'keep' && Object.hasOwn(message, 'password') && typeof message.password !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Password must be text.' });
   }
@@ -1223,6 +1243,37 @@ function handleScreenWatch(socket, message) {
   send(target.socket, { type: 'screen-watch', from: member.peerId, watching: message.watching });
 }
 
+// Ошибка в обработчике одного сообщения не должна ронять сервер и все чужие звонки: логируем и отвечаем этому клиенту.
+function reportHandlerError(socket, error) {
+  console.log(`[ws] handler error ${String(error?.message || error).replace(/[\r\n]/g, ' ').slice(0, 160)}`);
+  send(socket, { type: 'error', code: 'server-error', message: 'Something went wrong. Please try again.' });
+}
+function guard(socket, result) {
+  Promise.resolve(result).catch((error) => reportHandlerError(socket, error));
+}
+
+// Обёртки для действий с паролем: асинхронный хеш, на время которого сокет не принимает второе такое же действие.
+async function withPasswordWork(socket, flag, run, finish) {
+  if (socket[flag]) return;
+  const first = run(null);
+  if (!first) return;
+  socket[flag] = true;
+  try {
+    const result = await finish(first);
+    if (socket.readyState !== WebSocket.OPEN) return;
+    run(result);
+  } finally { socket[flag] = false; }
+}
+function startCreateRoom(socket, message) {
+  return withPasswordWork(socket, 'createPending', (hash) => handleCreateRoom(socket, message, hash), (first) => makePasswordHash(first.hash));
+}
+function startJoinRoom(socket, message) {
+  return withPasswordWork(socket, 'joinPending', (ok) => handleJoinRoom(socket, message, ok), async (first) => ({ stored: first.verify.stored, ok: await verifyPassword(first.verify.password, first.verify.stored) }));
+}
+function startRoomSettings(socket, message) {
+  return withPasswordWork(socket, 'settingsPending', (hash) => handleRoomSettings(socket, message, hash), (first) => makePasswordHash(first.hash));
+}
+
 wss.on('connection', (socket) => {
   socket.peerId = randomUUID();
   socket.roomCode = null;
@@ -1234,6 +1285,9 @@ wss.on('connection', (socket) => {
 
   socket.rateBucket = createRateBucket({ burst: WS_RATE_BURST, perSecond: WS_RATE_PER_SEC, maxDrops: WS_RATE_MAX_DROPS });
   socket.on('message', (raw) => {
+    try { processMessage(raw); } catch (error) { reportHandlerError(socket, error); }
+  });
+  const processMessage = (raw) => {
     const verdict = socket.rateBucket.take();
     if (verdict === 'close') {
       console.log(`[ws] closing flooding socket ${String(socket.peerId || '').slice(0, 12)}`);
@@ -1262,14 +1316,14 @@ wss.on('connection', (socket) => {
       socket.isAlive = true;
       return;
     }
-    if (message.type === 'create-room') return handleCreateRoom(socket, message);
-    if (message.type === 'join') return handleJoinRoom(socket, message);
-    if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
+    if (message.type === 'create-room') return guard(socket, startCreateRoom(socket, message));
+    if (message.type === 'join') return guard(socket, startJoinRoom(socket, message));
+    if (message.type === 'update-room-settings') return guard(socket, startRoomSettings(socket, message));
     if (message.type === 'kick') return handleKick(socket, message);
     if (message.type === 'unban') return handleUnban(socket, message);
     if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
-    if (message.type === 'identify') return void handleIdentify(socket, message);
+    if (message.type === 'identify') return guard(socket, handleIdentify(socket, message));
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
@@ -1302,7 +1356,7 @@ wss.on('connection', (socket) => {
       return;
     }
     send(socket, { type: 'error', code: 'invalid-input', message: 'Unknown message type.' });
-  });
+  };
 
   socket.on('close', (code, reason) => {
     const safeReason = reason.toString().replace(/[\r\n]/g, ' ').slice(0, 120);
@@ -1345,3 +1399,20 @@ wss.on('close', () => clearInterval(heartbeatTimer));
 
 const port = Number(process.env.PORT) || 3000;
 server.listen(port, '0.0.0.0', () => console.log(`Voice call app listening on port ${port}`));
+
+// Последняя линия обороны: неожиданная ошибка пишется в лог, а сервер продолжает работу (все комнаты хранятся в памяти).
+process.on('uncaughtException', (error) => console.error(`[fatal] uncaughtException ${String(error?.stack || error).slice(0, 600)}`));
+process.on('unhandledRejection', (reason) => console.error(`[fatal] unhandledRejection ${String(reason?.stack || reason).slice(0, 600)}`));
+
+// Render при деплое шлёт SIGTERM: просим клиентов переподключиться (код 1012) и выходим, а не обрываем звонки молча.
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal}: closing`);
+  for (const wsServer of [wss, accountWss]) for (const client of wsServer.clients) { try { client.close(1012, 'Server restarting'); } catch { /* уже закрыт */ } }
+  server.close();
+  setTimeout(() => process.exit(0), 1500).unref?.();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
