@@ -28,8 +28,18 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$((MA*10000 + MI*100 + PA))" >> "$GITHUB_OUTPUT"
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: node --test test/*.test.js
+
   windows:
-    needs: version
+    needs: [version, test]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +54,7 @@ jobs:
           path: dist/Socialka-Setup-*.exe
 
   android:
-    needs: version
+    needs: [version, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +105,7 @@ jobs:
           path: out/*.apk
 
   ios:
-    needs: version
+    needs: [version, test]
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
