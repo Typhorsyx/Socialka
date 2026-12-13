@@ -580,3 +580,29 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
 .account-avatar.avatar-large { width: 72px; height: 72px; font-size: 28px; }
 .avatar-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .avatar-field[hidden], .avatar-actions .link-button[hidden] { display: none; }
+
+/* i18n-safe layout: Ukrainian and Russian labels are longer than English, so nothing may force a block wider than the screen */
+.settings-sheet, .settings-scroll, .settings-group, .settings-field, .buffer-settings { min-width: 0; max-width: 100%; }
+.settings-scroll { overflow-x: hidden; }
+.mode-picker, .room-actions.segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lang-picker, .buffer-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mode-option, .room-action { min-width: 0; padding: 4px 8px; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+.lang-picker .mode-option { padding: 4px; font-size: 13px; }
+.buffer-picker .mode-option { padding: 4px; }
+@media (max-width: 440px) {
+  .buffer-picker { display: flex; flex-wrap: wrap; }
+  .buffer-picker .mode-option { flex: 1 1 auto; padding: 4px 10px; }
+}
+@media (max-width: 340px) { .lang-picker .mode-option { font-size: 12px; } }
+.call-state { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.connection-status > span:not(.status-dot) { min-width: 0; overflow-wrap: anywhere; }
+.status-value { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.debug-heading { flex-wrap: wrap; }
+.avatar-actions { flex: 1; }
+.avatar-actions .link-button { white-space: normal; text-align: left; }
+.call-bar { grid-template-columns: 58px repeat(2, minmax(0, 1fr)); }
+.call-bar.has-share { grid-template-columns: 58px 58px repeat(2, minmax(0, 1fr)); }
+.call-bar button { min-width: 0; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; }
+@media (max-width: 440px) { .call-bar.has-share { grid-template-columns: 50px 50px repeat(2, minmax(0, 1fr)); } }
+.music-transport { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
+.music-transport .small-action { min-width: 0; padding: 0 6px; line-height: 1.15; overflow-wrap: anywhere; }
