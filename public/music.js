@@ -39,6 +39,7 @@ const musicPlayButton = musicById('music-play');
 const musicNextButton = musicById('music-next');
 const musicSeek = musicById('music-seek');
 const musicSendLevelInput = musicById('music-send-level');
+const musicFxSelect = musicById('music-fx');
 const musicQueueList = musicById('music-queue');
 const musicClearQueueButton = musicById('music-clear-queue');
 const musicAddButton = musicById('music-add-button');
@@ -57,8 +58,13 @@ function readMusicNumber(key, fallback) {
   } catch { return fallback; }
 }
 
+function readMusicText(key) {
+  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+}
+
 let musicVolume = readMusicNumber(MUSIC_VOLUME_KEY, 0.7);
 let musicSendLevel = readMusicNumber(MUSIC_SEND_LEVEL_KEY, 0.8);
+let musicFxPreset = musicFxNormalize(readMusicText(MUSIC_FX_KEY));
 let musicStatusTimer = null;
 
 // What the room knows about the music (a copy of the server's snapshot).
@@ -230,7 +236,7 @@ function musicRemoveOutput(audio) {
   audio.remove();
 }
 
-const musicListen = { ctx: null, gain: null, dest: null, el: null, sources: new Map() };
+const musicListen = { ctx: null, gain: null, fx: null, dest: null, el: null, sources: new Map() };
 
 // Android app: Web Audio plays straight to the device. The detour "MediaStreamDestination -> <audio>" puts the music
 // on a second audio clock, which on phones shows up as pitch changes and micro-pauses. Other platforms (and a chosen
@@ -253,9 +259,11 @@ function musicDirectOutput() {
 function musicDestroyListenGraph() {
   for (const peerId of Array.from(musicListen.sources.keys())) musicRemoveRemote(peerId);
   try { musicListen.gain?.disconnect(); } catch { /* Already disconnected. */ }
+  musicListen.fx?.destroy();
   musicRemoveOutput(musicListen.el);
   musicListen.ctx = null;
   musicListen.gain = null;
+  musicListen.fx = null;
   musicListen.dest = null;
   musicListen.el = null;
 }
@@ -270,8 +278,13 @@ function musicEnsureListenGraph() {
   const direct = musicDirectOutput();
   const dest = direct ? null : ctx.createMediaStreamDestination();
   gain.connect(direct ? ctx.destination : dest);
+  // Remote music goes through the listener's own effect first, then the volume.
+  const fx = createMusicFx(ctx);
+  fx.output.connect(gain);
+  fx.setPreset(musicFxPreset);
   musicListen.ctx = ctx;
   musicListen.gain = gain;
+  musicListen.fx = fx;
   musicListen.dest = dest;
   musicListen.el = direct ? null : musicCreateOutput(dest.stream);
   logPc(`music listen output=${direct ? 'direct' : 'element'}`);
@@ -290,7 +303,7 @@ function musicHandleRemoteTrack(peerId, event) {
     // Chrome only delivers remote WebRTC audio into Web Audio when the stream is also attached to a media element.
     const keepAlive = musicCreateOutput(stream, { muted: true });
     const node = audioContext.createMediaStreamSource(stream);
-    node.connect(listen.gain);
+    node.connect(listen.fx.input);
     musicListen.sources.set(peerId, { node, keepAlive });
     event.track.addEventListener('mute', () => logPc(`music track mute peer=${tag}`));
     event.track.addEventListener('unmute', () => logPc(`music track unmute peer=${tag}`));
@@ -317,6 +330,11 @@ function musicApplyVolume() {
   for (const [gain, ctx] of [[musicListen.gain, musicListen.ctx], [playerState.graph?.monitorGain, playerState.graph?.ctx]]) {
     if (gain && ctx) gain.gain.setTargetAtTime(value, ctx.currentTime, 0.02);
   }
+}
+
+function musicApplyFx() {
+  musicListen.fx?.setPreset(musicFxPreset);
+  playerState.graph?.monitorFx?.setPreset(musicFxPreset);
 }
 
 function musicApplySendLevel() {
@@ -410,12 +428,16 @@ function playerEnsureGraph() {
   const monitorDest = directMonitor ? null : ctx.createMediaStreamDestination();
   source.connect(sendGain);
   sendGain.connect(sendDest);
-  source.connect(monitorGain);
+  // The person hears their own track through the same effect as everybody else hears it; the send path stays clean.
+  const monitorFx = createMusicFx(ctx);
+  monitorFx.setPreset(musicFxPreset);
+  source.connect(monitorFx.input);
+  monitorFx.output.connect(monitorGain);
   monitorGain.connect(directMonitor ? ctx.destination : monitorDest);
   const monitorEl = directMonitor ? null : musicCreateOutput(monitorDest.stream);
   const track = sendDest.stream.getAudioTracks()[0];
   try { track.contentHint = 'music'; } catch { /* contentHint is optional. */ }
-  const graph = { ctx, el, source, sendGain, sendDest, monitorGain, monitorDest, monitorEl, track, objectUrl: '' };
+  const graph = { ctx, el, source, sendGain, sendDest, monitorGain, monitorFx, monitorDest, monitorEl, track, objectUrl: '' };
   playerState.graph = graph;
   playerBindElement(el);
   if (playerState.active) playerAttachAll();
@@ -433,6 +455,7 @@ function playerDestroyGraph() {
   for (const node of [graph.source, graph.sendGain, graph.sendDest, graph.monitorGain, graph.monitorDest].filter(Boolean)) {
     try { node.disconnect(); } catch { /* Already disconnected. */ }
   }
+  graph.monitorFx?.destroy();
   try { graph.track.stop(); } catch { /* Already stopped. */ }
   musicRemoveOutput(graph.monitorEl);
 }
@@ -1085,6 +1108,7 @@ function renderLibrary() {
 if (musicPanel) {
   musicVolumeInput.value = String(musicVolume);
   musicSendLevelInput.value = String(musicSendLevel);
+  musicFxSelect.value = musicFxPreset;
   paintRange(musicVolumeInput);
   paintRange(musicSendLevelInput);
 
@@ -1094,6 +1118,11 @@ if (musicPanel) {
     musicVolume = Number(musicVolumeInput.value);
     try { localStorage.setItem(MUSIC_VOLUME_KEY, String(musicVolume)); } catch { /* Storage is optional. */ }
     musicApplyVolume();
+  });
+  musicFxSelect.addEventListener('change', () => {
+    musicFxPreset = musicFxNormalize(musicFxSelect.value);
+    try { localStorage.setItem(MUSIC_FX_KEY, musicFxPreset); } catch { /* Storage is optional. */ }
+    musicApplyFx();
   });
   musicSendLevelInput.addEventListener('input', () => {
     musicSendLevel = Number(musicSendLevelInput.value);

@@ -18,6 +18,7 @@
   <script src="/screen-core.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/rejoin.js" defer></script>
+  <script src="/music-fx.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/screen.js" defer></script>
   <script src="/chat.js" defer></script>
@@ -151,6 +152,7 @@
           </div>
           <button id="music-tap-start" class="small-action music-tap" type="button" hidden data-i18n>Tap to start the music</button>
           <label class="music-slider"><span data-i18n>Music volume</span><input id="music-volume" class="rng-music" data-percent="1" type="range" min="0" max="1" step="0.05" aria-label="Music volume (only for you)" data-i18n-attr="aria-label"><output class="range-value"></output></label>
+          <label class="music-slider"><span data-i18n>Sound effect</span><select id="music-fx" aria-label="Sound effect (only for you)" data-i18n-attr="aria-label"><option value="off" data-i18n>Off</option><option value="bass" data-i18n>Bass boost</option><option value="bright" data-i18n>Bright</option><option value="hall" data-i18n>Hall</option><option value="night" data-i18n>Night</option></select></label>
           <div id="music-controls" class="music-dj-controls" hidden>
             <div class="music-transport">
               <button id="music-prev" class="small-action" type="button" data-i18n>Prev</button>
