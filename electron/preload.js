@@ -16,5 +16,7 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   getScreenSources: () => ipcRenderer.invoke('socialka:screen-sources'),
   selectScreenSource: (selection) => ipcRenderer.invoke('socialka:screen-select', { id: String(selection?.id || ''), audio: selection?.audio === true }),
   onInvite: (callback) => { ipcRenderer.on('socialka:invite', (event, code) => callback(String(code || ''))); },
+  getMuteHotkey: () => ipcRenderer.invoke('socialka:get-hotkey'),
+  setMuteHotkey: (accelerator) => ipcRenderer.invoke('socialka:set-hotkey', String(accelerator || '')),
   onToggleMute: (callback) => { ipcRenderer.on('socialka:toggle-mute', () => callback()); },
 });

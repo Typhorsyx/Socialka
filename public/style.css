@@ -608,3 +608,12 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
 @media (max-width: 440px) { .call-bar.has-share { grid-template-columns: 50px 50px repeat(2, minmax(0, 1fr)); } }
 .music-transport { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
 .music-transport .small-action { min-width: 0; padding: 0 6px; line-height: 1.15; overflow-wrap: anywhere; }
+
+/* Hotkeys (desktop settings) */
+.hotkey-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; font-size: 13px; }
+.hotkey-label { color: var(--text-soft); }
+.hotkey-controls { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.hotkey-button { min-width: 96px; border: 1px solid var(--line); background: var(--glass-strong); color: var(--text); font-weight: 700; }
+.hotkey-button.capturing { border-color: var(--accent); color: var(--accent); }
+.hotkey-reset { border: 0; background: transparent; color: var(--accent); font-size: 12px; font-weight: 700; }
+.hotkey-row[aria-disabled="true"] { opacity: .5; }

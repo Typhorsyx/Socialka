@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { startGoogleLogin } = require('./google-login');
 const { inviteCodeFromArgv } = require('./invite-link');
+const { HOTKEY_DEFAULT_MUTE, hotkeyIsValidAccelerator } = require('../public/hotkeys-core.js');
 
 // Клиент грузится с сервера, поэтому обновления клиента приходят без пересборки .exe.
 // Для разработки: $env:SOCIALKA_URL='http://localhost:3000'; npm run electron
@@ -18,8 +19,7 @@ const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitiz
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const ICON_PATH = path.join(__dirname, 'tray.ico');
-const MUTE_HOTKEY = 'CommandOrControl+Shift+M';
-const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch: false, trayHintShown: false };
+const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch: false, trayHintShown: false, muteHotkey: HOTKEY_DEFAULT_MUTE };
 
 const TEXTS = {
   uk: { open: 'Відкрити Socialka', mute: 'Вимкнути мікрофон', unmute: 'Увімкнути мікрофон', closeToTray: 'Закриття вікна згортає в трей', startMinimized: 'Запускати згорнутим у трей', autoLaunch: 'Запускати разом з Windows', quit: 'Вийти', micOff: 'Мікрофон вимкнено', micOn: 'Мікрофон увімкнено', hint: 'Socialka працює в треї. Вийти можна через меню іконки.' },
@@ -47,7 +47,10 @@ function settingsPath() { return path.join(app.getPath('userData'), 'desktop-set
 function loadSettings() {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-    for (const key of Object.keys(DEFAULT_SETTINGS)) if (typeof saved[key] === 'boolean') settings[key] = saved[key];
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      if (typeof DEFAULT_SETTINGS[key] === 'boolean' && typeof saved[key] === 'boolean') settings[key] = saved[key];
+    }
+    if (hotkeyIsValidAccelerator(saved.muteHotkey)) settings.muteHotkey = saved.muteHotkey;
   } catch (error) { /* первого файла может не быть */ }
 }
 
@@ -92,7 +95,7 @@ function buildTrayMenu() {
   const tx = text();
   return Menu.buildFromTemplate([
     { label: tx.open, click: showWindow },
-    { label: callState.muted ? tx.unmute : tx.mute, enabled: callState.inCall, accelerator: MUTE_HOTKEY, registerAccelerator: false, click: toggleMute },
+    { label: callState.muted ? tx.unmute : tx.mute, enabled: callState.inCall, accelerator: settings.muteHotkey, registerAccelerator: false, click: toggleMute },
     { type: 'separator' },
     { label: tx.closeToTray, type: 'checkbox', checked: settings.closeToTray, click: (item) => { settings.closeToTray = item.checked; saveSettings(); } },
     { label: tx.startMinimized, type: 'checkbox', checked: settings.startMinimized, click: (item) => { settings.startMinimized = item.checked; saveSettings(); } },
@@ -114,9 +117,35 @@ function setupTray() {
   refreshTray();
 }
 
+// Глобальная комбинация для микрофона (работает, даже когда окно свёрнуто). Возвращает true, если удалось занять комбинацию.
+let registeredHotkey = '';
+
+function registerMuteHotkey(accelerator) {
+  if (registeredHotkey) { globalShortcut.unregister(registeredHotkey); registeredHotkey = ''; }
+  let ok = false;
+  try { ok = globalShortcut.register(accelerator, () => { lastHotkeyAt = Date.now(); toggleMute(); }); } catch (error) { ok = false; }
+  if (ok) registeredHotkey = accelerator;
+  else console.warn(`hotkey ${accelerator} is already used by another program`);
+  return ok;
+}
+
 function setupHotkey() {
-  const ok = globalShortcut.register(MUTE_HOTKEY, () => { lastHotkeyAt = Date.now(); toggleMute(); });
-  if (!ok) console.warn(`hotkey ${MUTE_HOTKEY} is already used by another program`);
+  registerMuteHotkey(settings.muteHotkey);
+}
+
+// Смена комбинации из настроек клиента. Если новая занята другой программой, остаётся прежняя.
+function changeMuteHotkey(accelerator) {
+  if (!hotkeyIsValidAccelerator(accelerator)) return { ok: false, error: 'invalid', accelerator: settings.muteHotkey };
+  if (accelerator === settings.muteHotkey && registeredHotkey === accelerator) return { ok: true, accelerator };
+  const previous = settings.muteHotkey;
+  if (!registerMuteHotkey(accelerator)) {
+    registerMuteHotkey(previous);
+    return { ok: false, error: 'busy', accelerator: previous };
+  }
+  settings.muteHotkey = accelerator;
+  saveSettings();
+  refreshTray();
+  return { ok: true, accelerator };
 }
 
 function isAppUrl(url) {
@@ -357,6 +386,14 @@ if (!app.requestSingleInstanceLock()) {
   });
   ipcMain.on('socialka:google-cancel', (event) => {
     if (isAppUrl(event.senderFrame?.url || '') && googleLogin) googleLogin.cancel();
+  });
+  ipcMain.handle('socialka:get-hotkey', (event) => {
+    if (!isAppUrl(event.senderFrame?.url || '')) return null;
+    return { accelerator: settings.muteHotkey, defaultAccelerator: HOTKEY_DEFAULT_MUTE, registered: registeredHotkey === settings.muteHotkey };
+  });
+  ipcMain.handle('socialka:set-hotkey', (event, accelerator) => {
+    if (!isAppUrl(event.senderFrame?.url || '')) return { ok: false, error: 'forbidden', accelerator: settings.muteHotkey };
+    return changeMuteHotkey(accelerator);
   });
   ipcMain.handle('socialka:get-info', () => ({ version: app.getVersion(), electron: process.versions.electron, url: APP_URL }));
 

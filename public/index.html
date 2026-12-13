@@ -17,7 +17,9 @@
   <script src="/i18n.js" defer></script>
   <script src="/avatar.js" defer></script>
   <script src="/screen-core.js" defer></script>
+  <script src="/hotkeys-core.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/hotkeys.js" defer></script>
   <script src="/rejoin.js" defer></script>
   <script src="/music-fx.js" defer></script>
   <script src="/music.js" defer></script>
@@ -306,6 +308,26 @@
             <p class="settings-hint" data-i18n>Clarity: sharp text for documents, code and slides. Smoothness: fluid motion for video and games, needs a faster connection.</p>
             <label class="check-row"><input id="screen-audio-default" type="checkbox"><span data-i18n>Share computer sound with the screen</span></label>
             <p id="screen-audio-hint" class="settings-hint"></p>
+          </section>
+
+          <section id="settings-hotkeys-group" class="settings-group" hidden>
+            <h3 data-i18n>Hotkeys</h3>
+            <div id="mute-hotkey-row" class="hotkey-row" hidden>
+              <span class="hotkey-label" data-i18n>Microphone on/off (works everywhere)</span>
+              <div class="hotkey-controls">
+                <button id="mute-hotkey-button" class="hotkey-button" type="button"></button>
+                <button id="mute-hotkey-reset" class="hotkey-reset" type="button" data-i18n>Reset</button>
+              </div>
+            </div>
+            <label class="check-row"><input id="ptt-enabled" type="checkbox"><span data-i18n>Push-to-talk: speak while the key is held</span></label>
+            <div id="ptt-key-row" class="hotkey-row">
+              <span class="hotkey-label" data-i18n>Push-to-talk key</span>
+              <div class="hotkey-controls">
+                <button id="ptt-key-button" class="hotkey-button" type="button"></button>
+              </div>
+            </div>
+            <p id="hotkeys-hint" class="settings-hint" data-i18n>Push-to-talk works while the Socialka window is active. In push-to-talk mode the microphone is off until you hold the key.</p>
+            <p id="hotkeys-status" class="settings-status" role="status" aria-live="polite"></p>
           </section>
 
           <section id="settings-room-group" class="settings-group" hidden>

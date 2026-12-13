@@ -201,3 +201,11 @@ Every slider kind has its own look (`rng-voice`, `rng-music`, `rng-level`, `rng-
 ## Animated avatars (GIF)
 
 In **Your account** the photo can be a GIF (up to 8 MB). The server (`avatar-gif.js`, library `sharp`) turns it into a light animated WebP (up to 160x160, capped at 300 KB, quality lowered automatically if needed) and keeps the first frame as a JPEG. The same avatar address serves the WebP to browsers that accept it and the JPEG to everything else; with the system "reduce motion" setting the first frame is shown. Limits: up to 300 frames, and one conversion at a time to save memory on small hosts. If `sharp` cannot be loaded, normal photos keep working and GIFs are rejected.
+
+## Hotkeys and push-to-talk (desktop)
+
+**Settings → Hotkeys** (desktop app and desktop browsers). In the Windows app the **microphone on/off** shortcut is global and works even when the window is minimized; the default is `Ctrl+Shift+M`. Click the button, press a new combination (it needs Ctrl, Alt or Shift plus a key), Esc cancels. If another program already uses the combination, the old one stays. The shortcut is kept in `desktop-settings.json` (`muteHotkey`), registered by `electron/main.js` and validated by `public/hotkeys-core.js` on both sides.
+
+**Push-to-talk** keeps the microphone off until the chosen key is held (default `V`, any single key). It is stored per device in `localStorage`, and it works while the Socialka window is focused: Windows reports global key presses to an app but not releases, so a global push-to-talk for games would need a native hook (for example `uiohook-napi`), which is not included. Losing focus releases the key at once. The key is ignored while typing in a text field, except for Ctrl/Shift/Alt, F-keys and Caps Lock. Tests: `node --test test/hotkeys-core.test.js`.
+
+The new IPC calls (`getMuteHotkey`, `setMuteHotkey`) need a rebuilt `.exe` (`npm run release -- minor`); an older `.exe` loads the new client and shows only push-to-talk.
