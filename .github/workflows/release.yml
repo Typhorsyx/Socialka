@@ -55,6 +55,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - run: npm ci --no-audit --no-fund
       - run: npx cap sync android
       - name: Make the generated Cordova plugins project self-contained
@@ -74,7 +75,7 @@ jobs:
         run: |
           chmod +x gradlew
           # Maven Central sometimes answers 429 (too many requests) to shared GitHub runners: retry
-          gw() { for i in 1 2 3 4; do ./gradlew "$@" && return 0; echo "::warning::Gradle failed (attempt $i), retrying in $((i*45))s"; sleep $((i*45)); done; return 1; }
+          gw() { for i in 1 2 3 4; do ./gradlew "$@" && return 0; echo "::warning::Gradle failed (attempt $i), retrying in $((i*90))s"; sleep $((i*90)); done; return 1; }
           PROPS="-PappVersionName=${{ needs.version.outputs.version }} -PappVersionCode=${{ needs.version.outputs.code }}"
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
