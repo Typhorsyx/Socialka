@@ -269,6 +269,7 @@ let roomSettings = null;
 // Модерация: список удалённых (только у хозяина) и число жалоб на участников {peerId: n}.
 let roomBans = [];
 let roomReports = {};
+let roomChatMutes = new Set();
 const reportedByMe = new Set();
 let currentRoomPassword = '';
 let pendingRoomAction = null;
@@ -457,6 +458,19 @@ function renderRoomSettingsPanel(populateHostForm = false) {
         report.disabled = true;
       });
       row.append(report);
+    }
+    if (isHost && peerId !== localPeerId) {
+      const chatMuted = roomChatMutes.has(peerId);
+      const muteChat = document.createElement('button');
+      muteChat.type = 'button';
+      muteChat.className = 'kick-button';
+      muteChat.textContent = t(chatMuted ? 'Unmute chat' : 'Mute chat');
+      muteChat.setAttribute('aria-label', t(chatMuted ? 'Unmute chat of {name}' : 'Mute chat of {name}', { name: participant.name }));
+      muteChat.addEventListener('click', () => {
+        send({ type: 'chat-mute', target: peerId, muted: !chatMuted });
+        muteChat.disabled = true;
+      });
+      row.append(muteChat);
     }
     if (isHost && peerId !== localPeerId && screenIsSharing(peerId)) {
       const stopScreen = document.createElement('button');
@@ -1901,6 +1915,7 @@ const SERVER_ERROR_KEYS = {
   'screen-limit': 'Only {max} people can share their screen at the same time.',
   'queue-member-limit': 'You can add up to {max} tracks to the queue.',
   'chat-muted': 'You are muted in chat for {seconds} seconds because of spam.',
+  'chat-host-muted': 'The host turned off your chat.',
   'limit-too-small': 'The limit cannot be lower than the current {count} participants.'
 };
 
@@ -1946,6 +1961,7 @@ async function handleSignal(message) {
     roomSettings = message.settings || roomSettings;
     roomBans = Array.isArray(message.bans) ? message.bans : [];
     roomReports = message.reports && typeof message.reports === 'object' ? message.reports : {};
+    roomChatMutes = new Set(Array.isArray(message.chatMutes) ? message.chatMutes : []);
     updateRoomHeading();
     localPeerId = message.peerId;
     // Later reconnects of this session must not repeat the one-time "fresh" flag.
@@ -2045,6 +2061,11 @@ async function handleSignal(message) {
     musicOnNotice(message);
   } else if (message.type === 'screens') {
     screenApplyScreens(message.screens, message.max, false);
+  } else if (message.type === 'chat-mutes') {
+    roomChatMutes = new Set(Array.isArray(message.peers) ? message.peers : []);
+    renderRoomSettingsPanel(false);
+  } else if (message.type === 'chat-host-muted') {
+    showRoomToast(t(message.muted ? 'The host turned off your chat.' : 'The host turned your chat back on.'));
   } else if (message.type === 'screen-stopped-by-host') {
     screenStop({ notify: false });
     showRoomToast(t('The host stopped your screen sharing.'));
@@ -2304,6 +2325,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   roomSettings = null;
   roomBans = [];
   roomReports = {};
+  roomChatMutes = new Set();
   reportedByMe.clear();
   currentRoomPassword = '';
   pendingRoomAction = null;

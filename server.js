@@ -468,6 +468,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   broadcastRoomSettings(room, hostSummary);
   if (hostSummary) {
     sendBansToHost(room);
+    sendChatMutesToHost(room);
     const newHost = room.members.get(room.hostId);
     if (isOnline(newHost)) send(newHost.socket, { type: 'reports', reports: reportCounts(room) });
   }
@@ -546,7 +547,7 @@ function joinMessage(room, member, peers, resumed, created = false) {
     screens: publicScreens(room),
     screenMax: MAX_SCREEN_SHARES,
     chat: room.chat,
-    ...(room.hostId === member.peerId ? { bans: publicBans(room), reports: reportCounts(room) } : {})
+    ...(room.hostId === member.peerId ? { bans: publicBans(room), reports: reportCounts(room), chatMutes: chatHostMutedPeers(room) } : {})
   };
 }
 
@@ -856,7 +857,7 @@ function chatStateFor(room, clientId) {
   let state = room.chatState.get(clientId);
   if (!state) {
     if (room.chatState.size >= CHAT_STATE_MAX) room.chatState.delete(room.chatState.keys().next().value);
-    state = { times: [], strikes: [], mutedUntil: 0, last: null };
+    state = { times: [], strikes: [], mutedUntil: 0, last: null, hostMuted: false };
     room.chatState.set(clientId, state);
   }
   return state;
@@ -880,6 +881,35 @@ function chatViolation(socket, member, state, now, code, message) {
   send(socket, { type: 'error', code, message });
 }
 
+// Мьют чата хозяином: живёт в состоянии чата комнаты (по clientId), поэтому выход и вход его не снимают.
+function chatHostMutedPeers(room) {
+  const ids = [];
+  for (const member of room.members.values()) if (room.chatState.get(member.clientId)?.hostMuted) ids.push(member.peerId);
+  return ids;
+}
+
+function sendChatMutesToHost(room) {
+  const host = room.members.get(room.hostId);
+  if (isOnline(host)) send(host.socket, { type: 'chat-mutes', peers: chatHostMutedPeers(room) });
+}
+
+function handleChatMute(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before moderating.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can turn off chat for someone.' });
+  if (typeof message.muted !== 'boolean') return;
+  const target = room.members.get(typeof message.target === 'string' ? message.target : '');
+  if (!target || target === member) return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose another participant.' });
+  const state = chatStateFor(room, target.clientId);
+  if (state.hostMuted === message.muted) return;
+  state.hostMuted = message.muted;
+  if (message.muted) { state.strikes = []; }
+  if (isOnline(target)) send(target.socket, { type: 'chat-host-muted', muted: message.muted });
+  console.log(`[chat] host-${message.muted ? 'mute' : 'unmute'} ${room.code} ${String(target.peerId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
+  sendChatMutesToHost(room);
+}
+
 // Stage 9: room chat. Text only, kept in memory (last messages) while the room is alive.
 function handleChat(socket, message) {
   const context = socketMember(socket);
@@ -890,6 +920,7 @@ function handleChat(socket, message) {
   if (!text) return;
   const now = Date.now();
   const state = chatStateFor(room, member.clientId);
+  if (state.hostMuted) return send(socket, { type: 'error', code: 'chat-host-muted', message: 'The host turned off your chat.' });
   if (state.mutedUntil > now) return chatMutedError(socket, state, now);
   state.times = state.times.filter((time) => now - time < CHAT_RATE_WINDOW_MS);
   if (state.times.length >= CHAT_RATE_MAX) return chatViolation(socket, member, state, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
@@ -1181,6 +1212,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
     if (message.type === 'chat') return handleChat(socket, message);
+    if (message.type === 'chat-mute') return handleChatMute(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
     if (message.type === 'music-cmd') return handleMusicCmd(socket, message);
     if (message.type === 'music-control-mode') return handleMusicControlMode(socket, message);
