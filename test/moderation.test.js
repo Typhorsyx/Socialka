@@ -198,6 +198,27 @@ test('мьют чата не снимается выходом и повторн
   });
 });
 
+test('хозяин останавливает чужой показ экрана; обычный участник не может', async () => {
+  await withServer(async (make) => {
+    const { host, created } = await newRoom(make);
+    const bob = await join(make, created.roomCode, 'Bob', 'c-bob');
+    const joined = await bob.next('joined');
+    const carol = await join(make, created.roomCode, 'Carol', 'c-carol');
+    await carol.next('joined');
+    bob.send({ type: 'screen-start', audio: false });
+    await host.next('screens', (m) => m.screens.length === 1);
+    // не хозяин: отказ, показ продолжается
+    carol.send({ type: 'screen-kick', target: joined.peerId });
+    assert.equal((await carol.next('error')).code, 'not-host');
+    // хозяин: Bob получает уведомление, список пустеет, Bob остаётся в комнате
+    host.send({ type: 'screen-kick', target: joined.peerId });
+    await bob.next('screen-stopped-by-host');
+    await host.next('screens', (m) => m.screens.length === 0);
+    bob.send({ type: 'chat', text: 'still here' });
+    assert.equal((await host.next('chat', (m) => m.message.text === 'still here')).message.name, 'Bob');
+  });
+});
+
 test('очередь музыки: один человек не занимает больше 30 мест', async () => {
   await withServer(async (make) => {
     const { host, created } = await newRoom(make);

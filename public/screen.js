@@ -676,7 +676,7 @@ function screenApplyScreens(list, max, initial) {
   const listedMe = ids.has(localPeerId);
   if (screenLocal && !listedMe && !screenStarting) send({ type: 'screen-start', audio: Boolean(screenLocal.audio) });
   else if (!screenLocal && listedMe) send({ type: 'screen-stop' });
-  if (before !== next.map((entry) => entry.peerId).join('|')) renderParticipants();
+  if (before !== next.map((entry) => entry.peerId).join('|')) { renderParticipants(); if (typeof renderRoomSettingsPanel === 'function') renderRoomSettingsPanel(false); }
   screenRender();
 }
 

@@ -1107,6 +1107,21 @@ function handleScreenStop(socket) {
   broadcastScreens(room);
 }
 
+// Хозяин останавливает чужую демонстрацию экрана (человек остаётся в комнате).
+function handleScreenKick(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before moderating.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can stop a shared screen.' });
+  if (screenRateLimited(socket)) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  const target = room.members.get(typeof message.target === 'string' ? message.target : '');
+  if (!target || target === member || !target.screen) return;
+  target.screen = null;
+  if (isOnline(target)) send(target.socket, { type: 'screen-stopped-by-host' });
+  console.log(`[screen] host-stop ${room.code} ${String(target.peerId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
+  broadcastScreens(room);
+}
+
 // A viewer asks the sharer to stop (or resume) sending the picture to them; the sharer's browser does the rest.
 function handleScreenWatch(socket, message) {
   const context = socketMember(socket);
@@ -1175,6 +1190,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'screen-start') return handleScreenStart(socket, message);
     if (message.type === 'screen-stop') return handleScreenStop(socket);
     if (message.type === 'screen-watch') return handleScreenWatch(socket, message);
+    if (message.type === 'screen-kick') return handleScreenKick(socket, message);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');

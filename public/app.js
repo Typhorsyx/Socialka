@@ -458,6 +458,18 @@ function renderRoomSettingsPanel(populateHostForm = false) {
       });
       row.append(report);
     }
+    if (isHost && peerId !== localPeerId && screenIsSharing(peerId)) {
+      const stopScreen = document.createElement('button');
+      stopScreen.type = 'button';
+      stopScreen.className = 'kick-button';
+      stopScreen.textContent = t('Stop screen');
+      stopScreen.setAttribute('aria-label', t('Stop screen of {name}', { name: participant.name }));
+      stopScreen.addEventListener('click', () => {
+        send({ type: 'screen-kick', target: peerId });
+        stopScreen.disabled = true;
+      });
+      row.append(stopScreen);
+    }
     if (isHost && peerId !== localPeerId) {
       const kick = document.createElement('button');
       kick.type = 'button';
@@ -2033,6 +2045,9 @@ async function handleSignal(message) {
     musicOnNotice(message);
   } else if (message.type === 'screens') {
     screenApplyScreens(message.screens, message.max, false);
+  } else if (message.type === 'screen-stopped-by-host') {
+    screenStop({ notify: false });
+    showRoomToast(t('The host stopped your screen sharing.'));
   } else if (message.type === 'screen-watch') {
     screenOnWatch(message.from, message.watching === true);
   } else if (message.type === 'bans') {
