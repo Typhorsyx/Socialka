@@ -114,6 +114,7 @@ async function returnToLastRoom() {
 // Called after the server refused the return and the join screen is back.
 function handleReturnError(code, saved) {
   if (code === 'room-not-found') return reportRoomGone(saved);
+  if (code === 'banned') return hideReturnCard(); // The host removed this person: do not offer to return.
   if (code === 'password-required') {
     showJoinFormButton.click();
     roomInput.value = saved.code;

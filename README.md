@@ -59,6 +59,10 @@ If a track's owner loses the connection, their tracks stay in the queue greyed o
 
 In the Windows app (Electron) the Music panel has **Add computer sound**: everything the PC plays (a browser, Ableton through a virtual cable, a game) goes to the room through the same music track, as a live queue entry owned by that person. It has no duration and no seeking; Play/Pause mutes or unmutes it, and removing the entry (or the capture ending) stops the sharing. Only one computer-sound entry per person. The call itself is excluded from the capture with `restrictOwnAudio`, which needs Electron 43.4 or newer (an older one warns in the Music panel, and other people would hear their own voices back). Windows only. In Chrome or Edge on a computer the same button asks for a tab: pick it and tick "Share tab audio".
 
+## Moderation
+
+The host's **Remove** button now also bans: the person cannot rejoin this room (by device id, and by IP unless someone else in the room shares it). The ban lives while the room exists; the host sees **Removed people** in room settings and can tap **Allow back**. Any non-host participant can **Report** someone from the participants list (once per person); the host gets a toast and a report counter next to the name, and decides. Chat spam: 6 messages per 10 s and no identical message within 10 s; 3 violations in a minute mute the chat for that person for 60 s. One person can have at most 30 tracks in the shared queue.
+
 ## Chat (stage 9)
 
 In a call, tap the chat button in the bottom bar (next to Mute): the chat opens as a bottom sheet so the call stays visible above it, and while it is closed a badge counts new messages and a short banner shows the newest one. Write to everybody in the room. Messages are plain text (up to 500 characters, Enter sends, Shift+Enter adds a line), links are clickable, and the last 100 messages are kept by the server in memory while the room exists, so people who join or reconnect see the history. There is a short rate limit against spam.

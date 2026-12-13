@@ -143,6 +143,8 @@ const roomLockedInput = document.querySelector('#room-locked');
 const saveRoomSettingsButton = document.querySelector('#save-room-settings');
 const roomSettingsStatus = document.querySelector('#room-settings-status');
 const roomSettingsMembers = document.querySelector('#room-settings-members');
+const roomBansSection = document.querySelector('#room-bans-section');
+const roomBansList = document.querySelector('#room-bans');
 const participantsList = document.querySelector('#participants-list');
 const peerDebugStats = document.querySelector('#peer-debug-stats');
 // Sliders: the filled part and the percent label follow the value (CSS reads --fill). Programmatic changes call paintRange().
@@ -264,6 +266,10 @@ function readSavedMode() {
 
 let roomCode = '';
 let roomSettings = null;
+// Модерация: список удалённых (только у хозяина) и число жалоб на участников {peerId: n}.
+let roomBans = [];
+let roomReports = {};
+const reportedByMe = new Set();
 let currentRoomPassword = '';
 let pendingRoomAction = null;
 let joinLookupSequence = 0;
@@ -436,8 +442,22 @@ function renderRoomSettingsPanel(populateHostForm = false) {
     row.className = 'room-member-row';
     const label = document.createElement('span');
     const host = peerId === roomSettings.hostId ? ` · ${t('Host')}` : '';
-    label.textContent = `${participant.name}${participant.isLocal ? ` (${t('You')})` : ''}${host}`;
+    const reports = isHost && roomReports[peerId] ? ` · ${t('Reports: {n}', { n: roomReports[peerId] })}` : '';
+    label.textContent = `${participant.name}${participant.isLocal ? ` (${t('You')})` : ''}${host}${reports}`;
     row.append(label);
+    if (!isHost && !participant.isLocal && peerId !== roomSettings.hostId) {
+      const report = document.createElement('button');
+      report.type = 'button';
+      report.className = 'kick-button';
+      report.textContent = t('Report');
+      report.disabled = reportedByMe.has(peerId);
+      report.setAttribute('aria-label', t('Report {name}', { name: participant.name }));
+      report.addEventListener('click', () => {
+        send({ type: 'report', target: peerId });
+        report.disabled = true;
+      });
+      row.append(report);
+    }
     if (isHost && peerId !== localPeerId) {
       const kick = document.createElement('button');
       kick.type = 'button';
@@ -451,6 +471,29 @@ function renderRoomSettingsPanel(populateHostForm = false) {
       row.append(kick);
     }
     roomSettingsMembers.append(row);
+  }
+  renderRoomBans(isHost);
+}
+
+// Удалённые хозяином не могут вернуться, пока хозяин не разрешит.
+function renderRoomBans(isHost) {
+  if (!roomBansSection) return;
+  roomBansList.replaceChildren();
+  roomBansSection.hidden = !isHost || roomBans.length === 0;
+  if (roomBansSection.hidden) return;
+  for (const ban of roomBans) {
+    const row = document.createElement('div');
+    row.className = 'room-member-row';
+    const label = document.createElement('span');
+    label.textContent = ban.name || t('Guest');
+    const allow = document.createElement('button');
+    allow.type = 'button';
+    allow.className = 'kick-button';
+    allow.textContent = t('Allow back');
+    allow.setAttribute('aria-label', t('Allow {name} back', { name: ban.name || t('Guest') }));
+    allow.addEventListener('click', () => send({ type: 'unban', id: ban.id }));
+    row.append(label, allow);
+    roomBansList.append(row);
   }
 }
 
@@ -1844,6 +1887,8 @@ const SERVER_ERROR_KEYS = {
   'room-full': 'This room is full (maximum {max} people).',
   'queue-full': 'The queue is full (maximum {max} tracks).',
   'screen-limit': 'Only {max} people can share their screen at the same time.',
+  'queue-member-limit': 'You can add up to {max} tracks to the queue.',
+  'chat-muted': 'You are muted in chat for {seconds} seconds because of spam.',
   'limit-too-small': 'The limit cannot be lower than the current {count} participants.'
 };
 
@@ -1887,6 +1932,8 @@ async function handleSignal(message) {
     const isReconnect = localPeerId !== null;
     roomCode = message.roomCode || roomCode;
     roomSettings = message.settings || roomSettings;
+    roomBans = Array.isArray(message.bans) ? message.bans : [];
+    roomReports = message.reports && typeof message.reports === 'object' ? message.reports : {};
     updateRoomHeading();
     localPeerId = message.peerId;
     // Later reconnects of this session must not repeat the one-time "fresh" flag.
@@ -1988,6 +2035,19 @@ async function handleSignal(message) {
     screenApplyScreens(message.screens, message.max, false);
   } else if (message.type === 'screen-watch') {
     screenOnWatch(message.from, message.watching === true);
+  } else if (message.type === 'bans') {
+    roomBans = Array.isArray(message.bans) ? message.bans : [];
+    renderRoomBans(roomSettings?.hostId === localPeerId);
+  } else if (message.type === 'reports') {
+    roomReports = message.reports && typeof message.reports === 'object' ? message.reports : {};
+    renderRoomSettingsPanel(false);
+  } else if (message.type === 'report') {
+    roomReports = { ...roomReports, [message.target]: message.count };
+    renderRoomSettingsPanel(false);
+    showRoomToast(t('Report about {name} (total: {n}).', { name: message.name, n: message.count }));
+  } else if (message.type === 'report-ok') {
+    reportedByMe.add(message.target);
+    showRoomToast(t('Report sent to the host.'));
   } else if (message.type === 'kicked') {
     const reason = t('The host removed you from this room.');
     forgetLastRoom();
@@ -2048,7 +2108,7 @@ async function handleSignal(message) {
     else joinStatus.textContent = errorMessage;
     showRoomToast(errorMessage);
     const returningTo = returningRoom;
-    if (message.code === 'room-not-found') forgetLastRoom();
+    if (message.code === 'room-not-found' || message.code === 'banned') forgetLastRoom();
     if (!localPeerId) await finishCall(false);
     if (returningTo) handleReturnError(message.code, returningTo);
   }
@@ -2227,6 +2287,9 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   localPeerId = null;
   roomFirstPeerId = null;
   roomSettings = null;
+  roomBans = [];
+  roomReports = {};
+  reportedByMe.clear();
   currentRoomPassword = '';
   pendingRoomAction = null;
   returningRoom = null;

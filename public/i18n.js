@@ -454,7 +454,23 @@ const I18N_DICTIONARY = {
     'Your upload speed limits the picture quality.': 'Швидкість вашого інтернету обмежує якість картинки.',
     'Your computer is too busy to keep the picture sharp.': 'Комп’ютер надто завантажений, щоб тримати картинку чіткою.',
     'Shared screens': 'Спільні екрани',
-    'Close': 'Закрити'
+    'Close': 'Закрити',
+    'Report': 'Поскаржитися',
+    'Report {name}': 'Поскаржитися на {name}',
+    'Report sent to the host.': 'Скаргу надіслано господарю.',
+    'Report about {name} (total: {n}).': 'Скарга на {name} (усього: {n}).',
+    'Reports: {n}': 'Скарг: {n}',
+    'You already reported this person.': 'Ви вже скаржилися на цього учасника.',
+    'Choose another participant to report.': 'Оберіть іншого учасника для скарги.',
+    'Removed people': 'Вилучені',
+    'Removed people cannot rejoin unless you allow them back.': 'Вилучені не можуть повернутися, поки ви не дозволите.',
+    'Allow back': 'Дозволити',
+    'Allow {name} back': 'Дозволити {name} повернутися',
+    'The host removed you from this room. You cannot rejoin.': 'Господар вилучив вас з кімнати. Повернутися не можна.',
+    'Only the room host can allow removed participants back.': 'Дозволяти вилученим повертатися може лише господар кімнати.',
+    'You are muted in chat for {seconds} seconds because of spam.': 'Чат для вас вимкнено на {seconds} с через спам.',
+    'Do not repeat the same message.': 'Не повторюйте те саме повідомлення.',
+    'You can add up to {max} tracks to the queue.': 'У чергу можна додати до {max} треків.'
   },
   ru: {
     'Return to the last room?': 'Вернуться в последнюю комнату?',
@@ -879,7 +895,23 @@ const I18N_DICTIONARY = {
     'Your upload speed limits the picture quality.': 'Скорость вашего интернета ограничивает качество картинки.',
     'Your computer is too busy to keep the picture sharp.': 'Компьютер слишком загружен, чтобы держать картинку чёткой.',
     'Shared screens': 'Общие экраны',
-    'Close': 'Закрыть'
+    'Close': 'Закрыть',
+    'Report': 'Пожаловаться',
+    'Report {name}': 'Пожаловаться на {name}',
+    'Report sent to the host.': 'Жалоба отправлена хозяину.',
+    'Report about {name} (total: {n}).': 'Жалоба на {name} (всего: {n}).',
+    'Reports: {n}': 'Жалоб: {n}',
+    'You already reported this person.': 'Вы уже жаловались на этого участника.',
+    'Choose another participant to report.': 'Выберите другого участника для жалобы.',
+    'Removed people': 'Исключённые',
+    'Removed people cannot rejoin unless you allow them back.': 'Исключённые не могут вернуться, пока вы не разрешите.',
+    'Allow back': 'Разрешить',
+    'Allow {name} back': 'Разрешить {name} вернуться',
+    'The host removed you from this room. You cannot rejoin.': 'Хозяин исключил вас из комнаты. Вернуться нельзя.',
+    'Only the room host can allow removed participants back.': 'Разрешать исключённым возвращаться может только хозяин комнаты.',
+    'You are muted in chat for {seconds} seconds because of spam.': 'Чат для вас отключён на {seconds} с из-за спама.',
+    'Do not repeat the same message.': 'Не повторяйте одно и то же сообщение.',
+    'You can add up to {max} tracks to the queue.': 'В очередь можно добавить до {max} треков.'
   }
 };
 

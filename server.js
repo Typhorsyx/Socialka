@@ -34,6 +34,17 @@ const CHAT_HISTORY_LIMIT = 100;
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
+// Модерация: повторные нарушения в чате (слишком часто / одно и то же) дают временный мьют чата.
+const CHAT_STRIKES_MAX = 3;
+const CHAT_STRIKE_WINDOW_MS = 60000;
+const CHAT_MUTE_MS = 60000;
+const CHAT_DUPLICATE_WINDOW_MS = 10000;
+// Удалённых хозяином запоминаем на время жизни комнаты; жалоб не больше 5 в минуту с одного соединения.
+const ROOM_BANS_MAX = 50;
+const REPORT_RATE_WINDOW_MS = 60000;
+const REPORT_RATE_MAX = 5;
+// Один человек не может занять всю общую очередь музыки.
+const MUSIC_MAX_PER_MEMBER = 30;
 // Общий лимит сообщений на одно WebSocket-соединение (сигналинг звонка шлёт пачки, поэтому запас большой).
 const WS_RATE_BURST = Number(process.env.WS_RATE_BURST) || 300;
 const WS_RATE_PER_SEC = Number(process.env.WS_RATE_PER_SEC) || 50;
@@ -366,6 +377,7 @@ function acceptUpgrade(wsServer, req, socket, head) {
       const left = (connectionsByIp.get(ip) || 1) - 1;
       if (left > 0) connectionsByIp.set(ip, left); else connectionsByIp.delete(ip);
     });
+    ws.remoteIp = ip;
     wsServer.emit('connection', ws, req);
   });
 }
@@ -399,6 +411,32 @@ function transferHostIfNeeded(room) {
   return nextHost ? `Host role passed to ${nextHost.name}.` : '';
 }
 
+// Модерация. Бан хранится в комнате (по clientId и, если он не общий с кем-то из участников, по IP).
+function publicBans(room) {
+  return Array.from(room.bans.values()).map((ban) => ({ id: ban.id, name: ban.name }));
+}
+
+function sendBansToHost(room) {
+  const host = room.members.get(room.hostId);
+  if (isOnline(host)) send(host.socket, { type: 'bans', bans: publicBans(room) });
+}
+
+function isBanned(room, clientId, ip) {
+  for (const ban of room.bans.values()) {
+    if (ban.clientId === clientId || (ban.ip && ban.ip === ip)) return true;
+  }
+  return false;
+}
+
+function reportCounts(room) {
+  const counts = {};
+  for (const member of room.members.values()) {
+    const reporters = room.reports.get(member.clientId);
+    if (reporters?.size) counts[member.peerId] = reporters.size;
+  }
+  return counts;
+}
+
 function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}) {
   const member = room.members.get(peerId);
   if (!member) return;
@@ -406,6 +444,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   const hadScreen = Boolean(member.screen);
   member.screen = null;
   room.members.delete(peerId);
+  room.reports.delete(member.clientId);
   if (member.socket) {
     member.socket.roomCode = null;
     member.socket.peerId = null;
@@ -422,6 +461,11 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   musicOnMemberGone(room, member, reason);
   const hostSummary = transferHostIfNeeded(room);
   broadcastRoomSettings(room, hostSummary);
+  if (hostSummary) {
+    sendBansToHost(room);
+    const newHost = room.members.get(room.hostId);
+    if (isOnline(newHost)) send(newHost.socket, { type: 'reports', reports: reportCounts(room) });
+  }
   broadcastMusic(room);
   if (hadScreen) broadcastScreens(room);
 }
@@ -476,6 +520,8 @@ function createRoomRecord(code, options, hostId) {
     hostId,
     music: newMusic(),
     chat: [],
+    bans: new Map(),
+    reports: new Map(),
     members: new Map()
   };
 }
@@ -493,7 +539,8 @@ function joinMessage(room, member, peers, resumed, created = false) {
     music: publicMusic(room),
     screens: publicScreens(room),
     screenMax: MAX_SCREEN_SHARES,
-    chat: room.chat
+    chat: room.chat,
+    ...(room.hostId === member.peerId ? { bans: publicBans(room), reports: reportCounts(room) } : {})
   };
 }
 
@@ -599,6 +646,7 @@ function handleJoinRoom(socket, message) {
   const resumed = Boolean(existingMember);
   const wasDisconnected = Boolean(existingMember && !existingMember.socket);
   if (!resumed) {
+    if (isBanned(room, socket.clientId, socket.remoteIp)) return send(socket, { type: 'error', code: 'banned', message: 'The host removed you from this room. You cannot rejoin.' });
     if (room.locked) return send(socket, { type: 'error', code: 'room-locked', message: 'This room is locked. Nobody new can join right now.' });
     if (room.members.size >= room.maxParticipants) return send(socket, { type: 'error', code: 'room-full', message: `This room is full (maximum ${room.maxParticipants} people).`, params: { max: room.maxParticipants } });
     if (room.password) {
@@ -749,9 +797,69 @@ function handleKick(socket, message) {
   if (!targetId || targetId === member.peerId || !target?.socket) return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose a connected participant to remove.' });
   send(target.socket, { type: 'kicked', message: 'The host removed you from this room.' });
   const targetSocket = target.socket;
+  // Удаление = бан на время жизни комнаты. IP не баним, если с него сидит кто-то ещё из комнаты (общая сеть).
+  const targetIp = targetSocket.remoteIp || '';
+  const sharedIp = Boolean(targetIp) && Array.from(room.members.values()).some((other) => other !== target && other.socket?.remoteIp === targetIp);
+  for (const [banId, ban] of room.bans) if (ban.clientId === target.clientId) room.bans.delete(banId);
+  if (room.bans.size >= ROOM_BANS_MAX) room.bans.delete(room.bans.keys().next().value);
+  const ban = { id: randomUUID(), clientId: target.clientId, ip: sharedIp ? '' : targetIp, name: target.name, at: Date.now() };
+  room.bans.set(ban.id, ban);
   removeRoomMember(room, targetId, 'kick');
   targetSocket.close(4003, 'Removed by host');
-  console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
+  sendBansToHost(room);
+  console.log(`[room] kick ${room.code} ${String(targetId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)} ban`);
+}
+
+function handleUnban(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before changing the removed list.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can allow removed participants back.' });
+  const banId = typeof message.id === 'string' ? message.id : '';
+  if (!room.bans.delete(banId)) return;
+  console.log(`[room] unban ${room.code} by=${String(member.peerId).slice(0, 12)}`);
+  sendBansToHost(room);
+}
+
+// Жалоба на участника: уходит хозяину комнаты, один человек жалуется на другого один раз. Решает хозяин.
+function handleReport(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before reporting.' });
+  const { room, member } = context;
+  const now = Date.now();
+  socket.reportTimes = (socket.reportTimes || []).filter((time) => now - time < REPORT_RATE_WINDOW_MS);
+  if (socket.reportTimes.length >= REPORT_RATE_MAX) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  socket.reportTimes.push(now);
+  const target = room.members.get(typeof message.target === 'string' ? message.target : '');
+  if (!target || target === member || target.peerId === room.hostId || room.hostId === member.peerId) {
+    return send(socket, { type: 'error', code: 'invalid-input', message: 'Choose another participant to report.' });
+  }
+  let reporters = room.reports.get(target.clientId);
+  if (!reporters) { reporters = new Set(); room.reports.set(target.clientId, reporters); }
+  if (reporters.has(member.clientId)) return send(socket, { type: 'error', code: 'already-reported', message: 'You already reported this person.' });
+  reporters.add(member.clientId);
+  send(socket, { type: 'report-ok', target: target.peerId });
+  const host = room.members.get(room.hostId);
+  if (isOnline(host)) send(host.socket, { type: 'report', target: target.peerId, name: target.name, count: reporters.size });
+  console.log(`[room] report ${room.code} ${String(target.peerId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)} total=${reporters.size}`);
+}
+
+function chatMutedError(socket, member, now) {
+  const seconds = Math.max(1, Math.ceil((member.chatMutedUntil - now) / 1000));
+  send(socket, { type: 'error', code: 'chat-muted', message: `You are muted in chat for ${seconds} seconds because of spam.`, params: { seconds } });
+}
+
+// Нарушение лимита чата: 3 за минуту = мьют чата на минуту (счётчик на участнике, переживает переподключение).
+function chatViolation(socket, member, now, code, message) {
+  member.chatStrikes = (member.chatStrikes || []).filter((time) => now - time < CHAT_STRIKE_WINDOW_MS);
+  member.chatStrikes.push(now);
+  if (member.chatStrikes.length >= CHAT_STRIKES_MAX) {
+    member.chatStrikes = [];
+    member.chatMutedUntil = now + CHAT_MUTE_MS;
+    console.log(`[chat] mute ${socket.roomCode} ${String(member.peerId).slice(0, 12)}`);
+    return chatMutedError(socket, member, now);
+  }
+  send(socket, { type: 'error', code, message });
 }
 
 // Stage 9: room chat. Text only, kept in memory (last messages) while the room is alive.
@@ -763,9 +871,12 @@ function handleChat(socket, message) {
   const text = Array.from(message.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
   if (!text) return;
   const now = Date.now();
+  if (member.chatMutedUntil > now) return chatMutedError(socket, member, now);
   socket.chatTimes = (socket.chatTimes || []).filter((time) => now - time < CHAT_RATE_WINDOW_MS);
-  if (socket.chatTimes.length >= CHAT_RATE_MAX) return send(socket, { type: 'error', code: 'chat-rate', message: 'You are sending messages too fast. Wait a few seconds.' });
+  if (socket.chatTimes.length >= CHAT_RATE_MAX) return chatViolation(socket, member, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
+  if (member.lastChat && member.lastChat.text === text && now - member.lastChat.at < CHAT_DUPLICATE_WINDOW_MS) return chatViolation(socket, member, now, 'chat-duplicate', 'Do not repeat the same message.');
   socket.chatTimes.push(now);
+  member.lastChat = { text, at: now };
   const entry = { id: randomUUID(), from: member.peerId, name: member.name, text, at: now };
   room.chat.push(entry);
   if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
@@ -783,6 +894,7 @@ function handleMusicAdd(socket, message) {
   const trackId = kind === 'pc' ? 'pc-audio' : (typeof message.trackId === 'string' ? message.trackId.trim() : '');
   if (!trackId || trackId.length > 80) return musicError(socket, 'invalid-input', 'Unknown track.');
   if (music.queue.length >= MUSIC_MAX_QUEUE) return musicError(socket, 'queue-full', `The queue is full (maximum ${MUSIC_MAX_QUEUE} tracks).`, { max: MUSIC_MAX_QUEUE });
+  if (music.queue.filter((entry) => entry.ownerKey === member.clientId).length >= MUSIC_MAX_PER_MEMBER) return musicError(socket, 'queue-member-limit', `You can add up to ${MUSIC_MAX_PER_MEMBER} tracks to the queue.`, { max: MUSIC_MAX_PER_MEMBER });
   if (kind === 'pc' && music.queue.some((entry) => entry.kind === 'pc' && entry.ownerKey === member.clientId)) return musicError(socket, 'invalid-input', 'Your computer sound is already in the queue.');
   const item = {
     id: randomUUID(),
@@ -1031,6 +1143,8 @@ wss.on('connection', (socket) => {
     if (message.type === 'join') return handleJoinRoom(socket, message);
     if (message.type === 'update-room-settings') return handleRoomSettings(socket, message);
     if (message.type === 'kick') return handleKick(socket, message);
+    if (message.type === 'unban') return handleUnban(socket, message);
+    if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
