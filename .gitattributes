@@ -1,0 +1,5 @@
+* text=auto
+*.jks binary
+*.png binary
+*.ico binary
+*.webp binary
