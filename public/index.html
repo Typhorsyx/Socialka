@@ -28,6 +28,7 @@
   <script src="/account.js" defer></script>
   <script src="/friends.js" defer></script>
   <script src="/push.js" defer></script>
+  <script src="/tour.js" defer></script>
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -328,6 +329,12 @@
             </div>
             <p id="hotkeys-hint" class="settings-hint" data-i18n>Push-to-talk works while the Socialka window is active. In push-to-talk mode the microphone is off until you hold the key.</p>
             <p id="hotkeys-status" class="settings-status" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="settings-guide-group" class="settings-group">
+            <h3 data-i18n>Guide</h3>
+            <button id="tour-restart" class="settings-row-button" type="button" data-i18n>Show the guide again</button>
+            <p class="settings-hint" data-i18n>Inside a room this shows the guide of the call screen.</p>
           </section>
 
           <section id="settings-room-group" class="settings-group" hidden>

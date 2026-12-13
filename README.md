@@ -209,3 +209,9 @@ In **Your account** the photo can be a GIF (up to 8 MB). The server (`avatar-gif
 **Push-to-talk** keeps the microphone off until the chosen key is held (default `V`, any single key). It is stored per device in `localStorage`, and it works while the Socialka window is focused: Windows reports global key presses to an app but not releases, so a global push-to-talk for games would need a native hook (for example `uiohook-napi`), which is not included. Losing focus releases the key at once. The key is ignored while typing in a text field, except for Ctrl/Shift/Alt, F-keys and Caps Lock. Tests: `node --test test/hotkeys-core.test.js`.
 
 The new IPC calls (`getMuteHotkey`, `setMuteHotkey`) need a rebuilt `.exe` (`npm run release -- minor`); an older `.exe` loads the new client and shows only push-to-talk.
+
+## Guide (interactive tour)
+
+`public/tour.js` runs an animated tour: the screen is dimmed, the needed element is highlighted and a card explains it (Back / Next, progress dots, arrow keys, Esc). There are two tours: **lobby** (name, account, language, join / create, settings, hotkeys) shows on the first start, and **call** (room code, invite, participants, microphone, music, screen sharing, chat, leaving) shows the first time a room is joined. It can be skipped at any time (button, ×, Esc), which marks both tours as seen. **Settings → Guide → Show the guide again** replays the tour for the current screen (the lobby tour inside the lobby, the call tour inside a room).
+
+What was seen is kept per device in `localStorage` (`socialka-tour`). To show the tour again to everybody after an update with new features, raise `TOUR_VERSION` in `public/tour.js` (and add the new steps to `STEPS`; texts are English keys translated in `public/i18n.js`). Steps whose element is not on the device (for example screen sharing on a phone) are skipped automatically. Manual start from the console: `socialkaTour.start('lobby', { force: true })`.
