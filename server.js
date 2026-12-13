@@ -454,9 +454,9 @@ function sendBansToHost(room) {
   if (isOnline(host)) send(host.socket, { type: 'bans', bans: publicBans(room) });
 }
 
-function isBanned(room, clientId, ip) {
+function isBanned(room, clientId, ip, uid = null) {
   for (const ban of room.bans.values()) {
-    if (ban.clientId === clientId || (ban.ip && ban.ip === ip)) return true;
+    if (ban.clientId === clientId || (ban.ip && ban.ip === ip) || (uid && ban.uid === uid)) return true;
   }
   return false;
 }
@@ -858,6 +858,14 @@ async function handleIdentify(socket, message) {
   } catch { return; }
   if (room.members.get(member.peerId) !== member) return; // пока проверяли, человек вышел
   member.uid = user.uid;
+  // Бан по аккаунту: clientId человек меняет за секунду, а uid подтверждён токеном Firebase.
+  if (isBanned(room, null, null, user.uid)) {
+    send(socket, { type: 'kicked', message: 'The host removed you from this room.' });
+    const targetSocket = member.socket;
+    removeRoomMember(room, member.peerId, 'kick');
+    targetSocket?.close(4003, 'Removed by host');
+    return;
+  }
   const avatar = profile.avatar || null;
   if (member.avatar === avatar && member.avatarSent) { send(socket, { type: 'peer-avatar', peerId: member.peerId, avatar }); return; } // то же фото: напоминаем только этому клиенту (например, после переподключения)
   member.avatar = avatar;
@@ -890,9 +898,9 @@ function handleKick(socket, message) {
   // Удаление = бан на время жизни комнаты. IP не баним, если с него сидит кто-то ещё из комнаты (общая сеть).
   const targetIp = targetSocket.remoteIp || '';
   const sharedIp = Boolean(targetIp) && Array.from(room.members.values()).some((other) => other !== target && other.socket?.remoteIp === targetIp);
-  for (const [banId, ban] of room.bans) if (ban.clientId === target.clientId) room.bans.delete(banId);
+  for (const [banId, ban] of room.bans) if (ban.clientId === target.clientId || (target.uid && ban.uid === target.uid)) room.bans.delete(banId);
   if (room.bans.size >= ROOM_BANS_MAX) room.bans.delete(room.bans.keys().next().value);
-  const ban = { id: randomUUID(), clientId: target.clientId, ip: sharedIp ? '' : targetIp, name: target.name, at: Date.now() };
+  const ban = { id: randomUUID(), clientId: target.clientId, uid: target.uid || null, ip: sharedIp ? '' : targetIp, name: target.name, at: Date.now() };
   room.bans.set(ban.id, ban);
   removeRoomMember(room, targetId, 'kick');
   targetSocket.close(4003, 'Removed by host');
