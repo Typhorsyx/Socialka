@@ -115,6 +115,17 @@ While you are in a room, the Friends window shows **Invite to room** next to eve
 
 Server rules (`friends.js`): the inviter must really be in that room (the tab proves it with its room `clientId`, which is never sent to other participants), the recipient must be an accepted friend and online, and a locked or full room cannot be used for an invitation. Limits: one invitation per friend every 20 seconds, 10 invitations per minute per person, at most 5 waiting invitations per recipient. An invitation lives 10 minutes and disappears earlier when the room closes, when the friend declines it, or when the friendship ends. A newer invitation from the same friend replaces the older one. Tests: `node --test test/invites.test.js`.
 
+## Push notifications (stage 5, Android)
+
+The Android app gets a notification when someone sends you a friend request, accepts yours, or invites you to a room, even if the app is minimized or closed. While the app is on screen no push is sent (the invitation is already visible inside it).
+
+- **How it works.** On sign-in the app asks for the notification permission once, gets an FCM token (`public/push.js`) and sends it over the already authenticated friends socket. The server (`push.js`) keeps tokens in Firestore (`pushTokens`, one document per token, at most 5 devices per person) and sends through firebase-admin. The text is in the language chosen in the app and contains only the nickname, never the room code. Tokens that Google reports as dead are deleted; signing out removes the token of that device.
+- **Invites to offline friends.** If a friend is not connected but has a device registered for push, you can still invite them: the invitation waits 10 minutes and is also delivered when they open the app.
+- **Limits.** The same event from the same person at most once per 30 seconds, at most 30 pushes per hour for one recipient.
+- **Setup.** No new variables: the existing `FIREBASE_SERVICE_ACCOUNT` is used. In Google Cloud (the Firebase project) the *Firebase Cloud Messaging API* must be enabled (it is by default for new projects). If it is not available the server logs `[push] disabled` and everything works as before. Windows, iOS and the browser do not get push for now.
+
+Tests: `node --test test/push.test.js`.
+
 ## Invite links that open the app
 
 The invite link is still `https://socialka.onrender.com/?room=CODE`; the apps now take it over:

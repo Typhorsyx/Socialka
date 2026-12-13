@@ -82,6 +82,15 @@
     if (event.persisted && currentUid && !socket) { clearTimeout(reconnectTimer); attempt = 0; connect(); }
   });
 
+  // Для push.js: отправка по уже авторизованному сокету.
+  window.SocialkaFriendsLink = {
+    send(message) {
+      if (!authed || !socket || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify(message));
+      return true;
+    }
+  };
+
   function resetState() {
     state = { friends: [], incoming: [], outgoing: [] };
     lastResults = [];
@@ -98,6 +107,8 @@
     openButton.hidden = !uid;
     if (el.inviteOpen) el.inviteOpen.hidden = !uid;
     if (uid === currentUid) return;
+    // Человек выходит из аккаунта: push.js успевает снять токен этого устройства, пока сокет ещё открыт.
+    if (currentUid) document.dispatchEvent(new CustomEvent('socialka:account-leaving'));
     currentUid = uid;
     disconnect();
     resetState();
@@ -152,6 +163,7 @@
       attempt = 0;
       forceToken = false;
       setStatus('');
+      document.dispatchEvent(new CustomEvent('socialka:account-ready'));
     } else if (message.type === 'auth-error') {
       authed = false;
       forceToken = message.code === 'bad-token'; // токен мог истечь: в следующий раз просим свежий
@@ -192,6 +204,7 @@
       if (message.result === 'sent') setStatus(t('Request sent.'), true);
       else if (message.result === 'accepted') setStatus(t('You are now friends.'), true);
     } else if (message.type === 'error') {
+      if (String(message.ref || '').startsWith('push-')) return; // push необязателен: его ошибки человеку не показываем
       setStatus(t(ERRORS[message.code] || 'Something went wrong. Try again.'));
     }
   }

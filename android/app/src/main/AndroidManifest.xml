@@ -43,6 +43,17 @@
 
         </activity>
 
+        <!-- Push (FCM): канал и значок по умолчанию, если уведомление пришло без своих (см. public/push.js, push.js на сервере). -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="friends" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_socialka" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/ic_launcher_background" />
+
         <service
             android:name="com.typhorsyx.socialka.CallService"
             android:exported="false"

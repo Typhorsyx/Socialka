@@ -102,7 +102,7 @@ function createLimiter(max, windowMs, now = Date.now) {
 }
 
 // auth и db: объекты firebase-admin (admin.auth(), admin.firestore()); в тестах подставляются заглушки.
-function createAccounts({ auth, db, webConfig, now = Date.now, clientIp = (req) => getClientIp(req, Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS) || 1)) }) {
+function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now, clientIp = (req) => getClientIp(req, Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS) || 1)) }) {
   const meLimiter = createLimiter(120, 60000, now);
   const nickLimiter = createLimiter(12, 60000, now);
   const desktopLimiter = createLimiter(10, 60000, now);
@@ -256,7 +256,7 @@ function createAccounts({ auth, db, webConfig, now = Date.now, clientIp = (req) 
   }
 
   // onAvatarChange(uid, avatar): сюда сервер подключает рассылку друзьям (см. server.js).
-  const api = { enabled: true, db, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, onAvatarChange: null };
+  const api = { enabled: true, db, messaging, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, onAvatarChange: null };
   return api;
 }
 
@@ -268,7 +268,9 @@ function loadFirebase() {
     const app = require('firebase-admin/app');
     const auth = require('firebase-admin/auth');
     const firestore = require('firebase-admin/firestore');
-    modular = { app, auth, firestore };
+    let messaging = null;
+    try { messaging = require('firebase-admin/messaging'); } catch (error) { if (error && error.code !== 'MODULE_NOT_FOUND') throw error; }
+    modular = { app, auth, firestore, messaging };
   } catch (error) {
     if (error && error.code !== 'MODULE_NOT_FOUND') throw error;
   }
@@ -276,7 +278,7 @@ function loadFirebase() {
     return {
       init: (serviceAccount) => {
         const app = modular.app.initializeApp({ credential: modular.app.cert(serviceAccount) });
-        return { auth: modular.auth.getAuth(app), db: modular.firestore.getFirestore(app) };
+        return { auth: modular.auth.getAuth(app), db: modular.firestore.getFirestore(app), messaging: modular.messaging ? modular.messaging.getMessaging(app) : null };
       },
     };
   }
@@ -285,7 +287,7 @@ function loadFirebase() {
   return {
     init: (serviceAccount) => {
       admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-      return { auth: admin.auth(), db: admin.firestore() };
+      return { auth: admin.auth(), db: admin.firestore(), messaging: typeof admin.messaging === 'function' ? admin.messaging() : null };
     },
   };
 }
@@ -307,8 +309,8 @@ function setupAccounts(app, express, env = process.env, loader = loadFirebase) {
     return disable(`load failed: ${String(error && error.message).slice(0, 160)}`);
   }
   try {
-    const { auth, db } = firebase.init(serviceAccount);
-    const accounts = createAccounts({ auth, db, webConfig });
+    const { auth, db, messaging } = firebase.init(serviceAccount);
+    const accounts = createAccounts({ auth, db, messaging, webConfig });
     accounts.register(app, express);
     console.log(`[account] enabled, project ${webConfig.projectId}`);
     return accounts;

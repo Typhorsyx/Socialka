@@ -1,6 +1,6 @@
 {
   "name": "socialka",
-  "version": "1.1.2",
+  "version": "1.1.1",
   "private": true,
   "description": "A simple room-based voice call app",
   "main": "server.js",
@@ -25,6 +25,7 @@
     "@capacitor/cli": "^9.1.0",
     "@capacitor/core": "^9.1.0",
     "@capacitor/ios": "^9.1.0",
+    "@capacitor/push-notifications": "^9.0.2",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "firebase": "^12.19.0"

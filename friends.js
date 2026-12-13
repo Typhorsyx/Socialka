@@ -23,7 +23,8 @@ const pairId = (a, b) => [a, b].sort().join('_');
 // rooms: { member(code, clientId) -> { code, name, hasPassword, locked, full } | null, exists(code) -> bool }.
 // member() возвращает данные, только если у clientId сейчас есть живое соединение в этой комнате:
 // clientId известен лишь самой вкладке и другим участникам не рассылается, так что это и есть доказательство, что человек в комнате.
-function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
+// push (необязательно): { has(uid), notify(uid, kind, { nick, from }), register, unregister } из push.js; без него всё работает как раньше.
+function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.now }) {
   const sockets = new Map(); // uid -> Set<socket>
   const idsCache = new Map(); // uid -> Set<uid друзей>, нужен для рассылки онлайн-статуса
   const profileCache = new Map(); // uid -> { nick, avatar, at }
@@ -37,6 +38,15 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
   }
   const isOnline = (uid) => (sockets.get(uid)?.size || 0) > 0;
   function sendUid(uid, message) { for (const socket of sockets.get(uid) || []) send(socket, message); }
+  // «Активен»: есть сокет, у которого приложение на экране (клиент сообщает об этом сообщением visibility).
+  // Свёрнутое приложение сокет не закрывает, но приглашение не увидит, поэтому ему нужен push.
+  const isActive = (uid) => [...(sockets.get(uid) || [])].some((socket) => socket.appVisible !== false);
+  function pushTo(uid, kind, from) {
+    if (!push || isActive(uid)) return;
+    profileOf(from)
+      .then(({ nick }) => (nick ? push.notify(uid, kind, { nick, from }) : null))
+      .catch((error) => console.log(`[push] ${kind} failed ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 100)}`));
+  }
 
   // avatar — номер версии фото (время загрузки) или null; сами байты по сокету не ходят, клиент берёт их по /api/account/avatar/:uid?v=...
   async function profileOf(uid) {
@@ -129,6 +139,8 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
       }
     });
     await Promise.all([pushState(uid), pushState(target)]);
+    if (result === 'sent') pushTo(target, 'friend-request', uid);
+    else if (result === 'accepted') pushTo(target, 'friend-accepted', uid);
     return result;
   }
 
@@ -144,7 +156,10 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     await Promise.all([pushState(uid), pushState(other)]);
   }
 
-  const accept = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }));
+  const accept = async (uid, from) => {
+    await change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }));
+    pushTo(from, 'friend-accepted', uid);
+  };
   const decline = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.delete(ref));
   const cancel = (uid, target) => change(uid, target, (row) => row.status === 'pending' && row.from === uid, (tx, ref) => tx.delete(ref));
   const remove = async (uid, other) => {
@@ -198,14 +213,19 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     if (early) throw early;
     const pair = await db.collection('friendships').doc(pairId(uid, target)).get();
     if (!pair.exists || pair.data().status !== 'accepted') throw new HubError('not-friends');
-    if (!isOnline(target)) throw new HubError('friend-offline');
+    // Друг не в сети, но у него есть устройство для push: приглашение всё равно можно отправить (оно ждёт его 10 минут).
+    let canPush = false;
+    if (!isOnline(target)) {
+      canPush = Boolean(push) && await push.has(target).catch(() => false);
+      if (!canPush) throw new HubError('friend-offline');
+    }
     const { nick, avatar } = await profileOf(uid);
     if (!nick) throw new HubError('profile-incomplete');
     // Всё, что дальше, выполняется без пауз: состояние комнаты проверяем заново, пока шли запросы к базе.
     const info = rooms.member(roomCode, clientId);
     const late = roomError(info);
     if (late) throw late;
-    if (!isOnline(target)) throw new HubError('friend-offline');
+    if (!isOnline(target) && !canPush) throw new HubError('friend-offline');
     const key = `${uid}>${target}`;
     const last = lastInvite.get(key);
     if (last !== undefined && now() - last < INVITE_COOLDOWN_MS) throw new HubError('invite-cooldown');
@@ -219,6 +239,7 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
     invites.set(invite.id, invite);
     lastInvite.set(key, now());
     sendUid(target, { type: 'invite', invite: publicInvite(invite) });
+    pushTo(target, 'invite', uid);
     return 'sent';
   }
 
@@ -268,6 +289,8 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
       // Клиент закрывает вкладку или приложение: не ждём, пока оборвётся TCP или сработает heartbeat.
       if (message.type === 'bye') { detach(); try { socket.close?.(1000); } catch { /* уже закрыт */ } return; }
       if (message.type === 'auth') return authenticate(message);
+      // Приложение свернули или развернули: от этого зависит, нужен ли push (см. isActive).
+      if (message.type === 'visibility') { socket.appVisible = message.visible !== false; return; }
       if (!uid) return send(socket, { type: 'error', code: 'not-authed', ref: message.type });
       if (!allow(uid)) return send(socket, { type: 'error', code: 'rate-limit', ref: message.type });
       try {
@@ -280,6 +303,8 @@ function createFriendHub({ db, accounts, rooms = null, now = Date.now }) {
         else if (message.type === 'friend-remove') await remove(uid, message.uid);
         else if (message.type === 'invite-send') send(socket, { type: 'invite-result', uid: message.uid, result: await sendInvite(uid, message.uid, message.roomCode, message.clientId) });
         else if (message.type === 'invite-decline') declineInvite(uid, message.id);
+        else if (message.type === 'push-register') await push?.register(uid, message.token, message.lang);
+        else if (message.type === 'push-unregister') await push?.unregister(uid, message.token);
         else send(socket, { type: 'error', code: 'invalid', ref: message.type });
       } catch (error) {
         if (!(error instanceof HubError)) console.log(`[friends] ${message.type} failed ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 120)}`);

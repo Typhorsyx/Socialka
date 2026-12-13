@@ -5,6 +5,7 @@ const express = require('express');
 const WebSocket = require('ws');
 const { setupAccounts, createLimiter } = require('./accounts');
 const { createFriendHub } = require('./friends');
+const { createPush } = require('./push');
 const { setupAppLinks } = require('./applinks');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
@@ -340,9 +341,13 @@ function roomMemberForInvite(rawCode, clientId) {
   if (!room || !member || member.socket?.readyState !== WebSocket.OPEN) return null;
   return { code: room.code, name: room.name, hasPassword: Boolean(room.password), locked: room.locked, full: room.members.size >= room.maxParticipants };
 }
+// Push (пункт 5): работает, если в проекте Firebase есть Cloud Messaging; иначе всё как раньше.
+const push = accounts?.messaging ? createPush({ db: accounts.db, messaging: accounts.messaging }) : null;
+if (accounts) console.log(`[push] ${push ? 'enabled' : 'disabled (firebase-admin messaging is not available)'}`);
 const friendHub = accounts ? createFriendHub({
   db: accounts.db,
   accounts,
+  push,
   rooms: { member: roomMemberForInvite, exists: (code) => rooms.has(normalizeRoomCode(String(code))) }
 }) : null;
 if (accounts && friendHub) accounts.onAvatarChange = (uid, avatar) => friendHub.avatarChanged(uid, avatar);
