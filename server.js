@@ -312,15 +312,20 @@ setupAppLinks(app);
 // TURN: клиент спрашивает временные данные для relay-соединений (ключи Cloudflare остаются на сервере).
 const iceProvider = createIceProvider();
 const iceHits = new Map();
+// Логины TURN живут 6 часов, клиент обновляет их раз в 30 минут; чужой сайт получить их через браузер посетителя не может (проверка Origin).
+const ICE_PER_MIN = 12;
 app.get('/api/ice', async (req, res) => {
   res.set('Cache-Control', 'no-store');
+  if (!isOriginAllowed(req.headers.origin, req.headers.host, ALLOWED_ORIGINS) || String(req.headers['sec-fetch-site'] || '') === 'cross-site') {
+    return res.status(403).json({ error: 'Forbidden.' });
+  }
   const ip = clientIp(req);
   const nowMs = Date.now();
   const recent = (iceHits.get(ip) || []).filter((time) => nowMs - time < 60000);
-  if (recent.length >= 30) return res.status(429).json({ error: 'Too many requests.' });
+  if (recent.length >= ICE_PER_MIN) return res.status(429).json({ error: 'Too many requests.' });
   recent.push(nowMs);
   iceHits.set(ip, recent);
-  if (iceHits.size > 5000) iceHits.clear();
+  if (iceHits.size > 5000) for (const [key, times] of iceHits) if (!times.some((time) => nowMs - time < 60000)) iceHits.delete(key);
   res.json(await iceProvider.get());
 });
 // Лимит на проверку комнаты по коду: иначе коды можно перебирать (30 запросов в минуту с одного IP).

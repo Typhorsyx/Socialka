@@ -9,7 +9,7 @@ function validServers(list) {
   return list.filter((item) => item && (typeof item.urls === 'string' || (Array.isArray(item.urls) && item.urls.length)));
 }
 
-function createIceProvider({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, ttlSeconds = 86400, cacheMs = 3600000, timeoutMs = 5000 } = {}) {
+function createIceProvider({ env = process.env, fetchImpl = globalThis.fetch, now = Date.now, ttlSeconds = 21600, cacheMs = 1200000, timeoutMs = 5000 } = {}) {
   const keyId = String(env.TURN_KEY_ID || '').trim();
   const token = String(env.TURN_KEY_API_TOKEN || '').trim();
   const meteredApp = String(env.METERED_APP_NAME || '').trim().replace(/\.metered\.live$/i, '');

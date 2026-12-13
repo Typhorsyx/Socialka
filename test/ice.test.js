@@ -24,7 +24,7 @@ test('with keys it asks Cloudflare and returns TURN credentials', async () => {
   assert.ok(result.iceServers.some((s) => s.username === 'u' && s.credential === 'c'));
   assert.strictEqual(calls[0].url, 'https://rtc.live.cloudflare.com/v1/turn/keys/KEY/credentials/generate-ice-servers');
   assert.strictEqual(calls[0].options.headers.Authorization, 'Bearer TOKEN');
-  assert.strictEqual(JSON.parse(calls[0].options.body).ttl, 86400);
+  assert.strictEqual(JSON.parse(calls[0].options.body).ttl, 21600);
 });
 
 test('credentials are cached and refreshed after the cache time', async () => {
