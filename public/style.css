@@ -130,6 +130,8 @@ button:disabled { cursor: wait; opacity: .6; }
 .participant-card:nth-child(4n+2) .participant-avatar { background: linear-gradient(135deg, #b7a2ff, #ff9fc7); }
 .participant-card:nth-child(4n+3) .participant-avatar { background: linear-gradient(135deg, #ffd98e, #ff9f9f); }
 .participant-card:nth-child(4n+4) .participant-avatar { background: linear-gradient(135deg, #8fd3ff, #8ee8b9); }
+.participant-avatar { overflow: hidden; }
+.participant-avatar img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .participant-avatar.is-speaking { border-color: #fff; box-shadow: 0 0 0 5px rgba(154, 233, 210, .3), 0 0 22px rgba(154, 233, 210, .6); }
 .participant-content { display: grid; flex: 1; min-width: 0; gap: 5px; }
 .participant-details { display: flex; min-width: 0; align-items: center; gap: 8px; }

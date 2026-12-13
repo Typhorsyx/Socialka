@@ -194,6 +194,20 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
     return { at, bytes, anim };
   }
 
+  // Отдаёт аватарку пользователя uid (общий код для /api/account/avatar/:uid и для адреса аватарки в комнате, см. server.js).
+  async function sendAvatar(req, res, uid) {
+    if (!avatarReadLimiter(clientIp(req))) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
+    if (!UID_RE.test(uid)) throw new AccountError(404, 'not-found', 'No photo.');
+    const found = await getAvatar(uid);
+    if (!found) throw new AccountError(404, 'not-found', 'No photo.');
+    const current = String(req.query.v || '') === String(found.at);
+    // Анимацию отдаём тем, кто умеет WebP (все современные браузеры и обёртки) и не просил статику (?s=1, «уменьшить движение»).
+    const wantsAnim = Boolean(found.anim) && !req.query.s && /image\/webp/i.test(String(req.headers.accept || ''));
+    res.set('Cache-Control', current ? 'public, max-age=31536000, immutable' : 'no-cache');
+    res.vary('Accept');
+    res.type(wantsAnim ? 'image/webp' : 'image/jpeg').send(wantsAnim ? found.anim : found.bytes);
+  }
+
   async function setNick(user, value) {
     if (!user.emailVerified) throw new AccountError(403, 'email-not-verified', 'Confirm your email first.');
     const { nick, nickLower } = normalizeNick(value);
@@ -285,19 +299,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
       res.json(await removeAvatar(user));
     }));
     // Открытый адрес: <img> не умеет слать токен. Защита: uid длинный и неугадываемый (его видят только друзья и найденные по нику), плюс лимит по IP.
-    router.get('/avatar/:uid', wrap(async (req, res) => {
-      if (!avatarReadLimiter(clientIp(req))) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
-      const uid = String(req.params.uid || '');
-      if (!UID_RE.test(uid)) throw new AccountError(404, 'not-found', 'No photo.');
-      const found = await getAvatar(uid);
-      if (!found) throw new AccountError(404, 'not-found', 'No photo.');
-      const current = String(req.query.v || '') === String(found.at);
-      // Анимацию отдаём тем, кто умеет WebP (все современные браузеры и обёртки) и не просил статику (?s=1, «уменьшить движение»).
-      const wantsAnim = Boolean(found.anim) && !req.query.s && /image\/webp/i.test(String(req.headers.accept || ''));
-      res.set('Cache-Control', current ? 'public, max-age=31536000, immutable' : 'no-cache');
-      res.vary('Accept');
-      res.type(wantsAnim ? 'image/webp' : 'image/jpeg').send(wantsAnim ? found.anim : found.bytes);
-    }));
+    router.get('/avatar/:uid', wrap(async (req, res) => sendAvatar(req, res, String(req.params.uid || ''))));
     // Ошибки разбора тела запроса (слишком большое, битый JSON) отдаём как JSON, а не как страницу Express.
     router.use((error, _req, res, next) => {
       if (res.headersSent) return next(error);
@@ -308,7 +310,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   }
 
   // onAvatarChange(uid, avatar): сюда сервер подключает рассылку друзьям (см. server.js).
-  const api = { enabled: true, db, messaging, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, deleteAccount, onAvatarChange: null, onAccountDeleted: null };
+  const api = { enabled: true, db, messaging, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, sendAvatar, deleteAccount, onAvatarChange: null, onAccountDeleted: null };
   return api;
 }
 

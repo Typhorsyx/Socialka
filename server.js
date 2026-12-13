@@ -350,7 +350,21 @@ const friendHub = accounts ? createFriendHub({
   push,
   rooms: { member: roomMemberForInvite, exists: (code) => rooms.has(normalizeRoomCode(String(code))) }
 }) : null;
-if (accounts && friendHub) accounts.onAvatarChange = (uid, avatar) => friendHub.avatarChanged(uid, avatar);
+if (accounts && friendHub) accounts.onAvatarChange = (uid, avatar) => { friendHub.avatarChanged(uid, avatar); roomsAvatarChanged(uid, avatar); };
+// Адрес аватарки участника комнаты: по коду комнаты и peerId (случайный UUID, виден только в этой комнате), без раскрытия uid.
+if (accounts) {
+  app.get('/api/room-avatar/:code/:peerId', async (req, res) => {
+    try {
+      const room = rooms.get(normalizeRoomCode(String(req.params.code || '')));
+      const member = room?.members.get(String(req.params.peerId || ''));
+      if (!member?.uid || !member.avatar) return res.status(404).json({ error: 'not-found' });
+      await accounts.sendAvatar(req, res, member.uid);
+    } catch (error) {
+      if (res.headersSent) return;
+      res.status(error.status || 500).json({ error: error.code || 'server-error' });
+    }
+  });
+}
 if (accounts && friendHub) accounts.onAccountDeleted = (uid) => friendHub.accountDeleted(uid);
 accountWss.on('connection', (socket) => {
   socket.isAlive = true;
@@ -540,7 +554,7 @@ function joinMessage(room, member, peers, resumed, created = false) {
     roomCode: room.code,
     peerId: member.peerId,
     name: member.name,
-    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true })),
+    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true, ...(peer.avatar ? { avatar: peer.avatar } : {}) })),
     firstPeerId: room.members.keys().next().value || member.peerId,
     resumed,
     settings: publicRoomSettings(room),
@@ -717,10 +731,10 @@ function handleJoinRoom(socket, message) {
   if (lostScreen) member.screen = null;
   send(socket, joinMessage(room, member, peers, resumed && !restarted));
   if (!resumed || restarted) {
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, firstPeerId: room.members.keys().next().value });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value });
   } else if (wasDisconnected && peers.length) {
     // Peers may have discarded an old connection while this session was away.
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, firstPeerId: room.members.keys().next().value, resumed: true });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value, resumed: true });
   }
   broadcastRoomSettings(room);
   broadcastMusic(room);
@@ -793,6 +807,49 @@ function handleMute(socket, message) {
   if ((member.muted === true) === message.muted) return;
   member.muted = message.muted;
   for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-muted', peerId: member.peerId, muted: member.muted });
+}
+
+// Аватарка в комнате. Комната анонимна, поэтому клиент после входа присылает Firebase-токен (сообщение identify):
+// сервер сам проверяет его и берёт версию фото из профиля. uid другим участникам НЕ раскрывается, им уходит только номер версии,
+// а картинка берётся по адресу /api/room-avatar/<комната>/<peerId> (см. ниже).
+const AVATAR_IDENTIFY_MAX = 10; // попыток identify на одно соединение
+function broadcastAvatar(room, member) {
+  const message = { type: 'peer-avatar', peerId: member.peerId, avatar: member.avatar || null };
+  for (const peer of onlineMembers(room)) send(peer.socket, message);
+}
+
+async function handleIdentify(socket, message) {
+  const context = socketMember(socket);
+  if (!context || !accounts || typeof message.token !== 'string' || !message.token) return;
+  socket.identifyCount = (socket.identifyCount || 0) + 1;
+  if (socket.identifyCount > AVATAR_IDENTIFY_MAX) return;
+  const { room, member } = context;
+  let user;
+  let profile;
+  try {
+    user = await accounts.verifyToken(message.token);
+    if (!user.emailVerified) return;
+    profile = await accounts.getProfile(user);
+  } catch { return; }
+  if (room.members.get(member.peerId) !== member) return; // пока проверяли, человек вышел
+  member.uid = user.uid;
+  const avatar = profile.avatar || null;
+  if (member.avatar === avatar && member.avatarSent) { send(socket, { type: 'peer-avatar', peerId: member.peerId, avatar }); return; } // то же фото: напоминаем только этому клиенту (например, после переподключения)
+  member.avatar = avatar;
+  member.avatarSent = true;
+  broadcastAvatar(room, member);
+}
+
+// Фото сменили или убрали в аккаунте: обновляем во всех комнатах, где этот человек сейчас сидит.
+function roomsAvatarChanged(uid, avatar) {
+  for (const room of rooms.values()) {
+    for (const member of room.members.values()) {
+      if (member.uid !== uid) continue;
+      member.avatar = avatar || null;
+      member.avatarSent = true;
+      broadcastAvatar(room, member);
+    }
+  }
 }
 
 function handleKick(socket, message) {
@@ -1212,6 +1269,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'unban') return handleUnban(socket, message);
     if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
+    if (message.type === 'identify') return void handleIdentify(socket, message);
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);

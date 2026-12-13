@@ -574,6 +574,23 @@ async function lookupRoom(code) {
   }
 }
 
+// Фото участника комнаты (картинка или гифка); без фото остаётся первая буква имени.
+function fillParticipantAvatar(node, peerId, participant) {
+  if (!window.SocialkaAvatar) return;
+  const src = participant.avatar && roomCode ? window.SocialkaAvatar.roomUrl(roomCode, peerId, participant.avatar) : '';
+  window.SocialkaAvatar.fillSrc(node, src, participant.name);
+}
+
+// После входа в комнату вошедший пользователь присылает токен: сервер проверит его и разошлёт всем номер версии его фото.
+async function sendIdentify() {
+  try {
+    const account = window.SocialkaAccount;
+    if (!account?.profile?.()?.uid) return;
+    const token = await account.getToken();
+    if (token) send({ type: 'identify', token });
+  } catch { /* гость или нет сети: остаётся буква */ }
+}
+
 function renderParticipants() {
   participantsList.replaceChildren();
   participantCards.clear();
@@ -587,6 +604,7 @@ function renderParticipants() {
     avatar.className = 'participant-avatar';
     avatar.setAttribute('aria-hidden', 'true');
     avatar.textContent = (Array.from(participant.name.trim())[0] || '?').toLocaleUpperCase();
+    fillParticipantAvatar(avatar, id, participant);
     const content = document.createElement('div');
     content.className = 'participant-content';
     const details = document.createElement('div');
@@ -1989,6 +2007,7 @@ async function handleSignal(message) {
         ...(preserveParticipants && previous ? previous : {}),
         name: typeof peer === 'string' ? t('Guest') : (peer.name || t('Guest')),
         isLocal: false,
+        avatar: typeof peer === 'object' && peer.avatar ? peer.avatar : (preserveParticipants && previous ? previous.avatar : null),
         muted: typeof peer === 'object' && peer.muted === true,
         connectionState: preserveParticipants && previous?.connectionState
           ? previous.connectionState
@@ -1996,6 +2015,7 @@ async function handleSignal(message) {
       });
     }
     renderParticipants();
+    void sendIdentify();
     // After a reconnect the server may not know our state: tell it if the microphone is muted.
     if (participants.get(localPeerId)?.muted) send({ type: 'mute', muted: true });
     musicApplyRoomMusic(message.music);
@@ -2021,13 +2041,20 @@ async function handleSignal(message) {
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
     clearTimeout(peerLeftTimers.get(peerId));
     peerLeftTimers.delete(peerId);
-    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, muted: message.muted === true, speaking: false, connectionState: 'Connecting' });
+    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, avatar: message.avatar || null, muted: message.muted === true, speaking: false, connectionState: 'Connecting' });
     renderParticipants();
     const existingConnection = peerConnections.get(peerId);
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
     if (existingConnection?.connectionState === 'connected') return;
     if (!existingConnection) createPeerConnection(peerId);
     else retryIceRestart(peerId, existingConnection);
+  } else if (message.type === 'peer-avatar') {
+    const person = participants.get(message.peerId);
+    if (person) {
+      person.avatar = message.avatar || null;
+      const card = participantCards.get(message.peerId);
+      if (card) fillParticipantAvatar(card.avatar, message.peerId, person);
+    }
   } else if (message.type === 'peer-muted') {
     const mutedPeer = participants.get(message.peerId);
     if (mutedPeer && !mutedPeer.isLocal) {

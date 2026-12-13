@@ -16,14 +16,20 @@
   const url = (uid, version) => `/api/account/avatar/${encodeURIComponent(uid)}?v=${encodeURIComponent(version)}${reducedMotion() ? '&s=1' : ''}`;
   const letterOf = (name) => (Array.from(String(name || '').trim())[0] || '?').toUpperCase();
 
+  // Адрес аватарки участника комнаты: сервер знает, чья она, по коду комнаты и peerId (uid другим не показывается).
+  const roomUrl = (code, peerId, version) => `/api/room-avatar/${encodeURIComponent(code)}/${encodeURIComponent(peerId)}?v=${encodeURIComponent(version)}${reducedMotion() ? '&s=1' : ''}`;
+
   // Показывает в node фото (если есть версия) или букву. Пока фото грузится или если оно не загрузилось, остаётся буква.
   function fill(node, { uid, version, name }) {
+    fillSrc(node, uid && version ? url(uid, version) : '', name);
+  }
+
+  function fillSrc(node, src, name) {
     const token = (node._avatarToken || 0) + 1;
     node._avatarToken = token;
     node.classList.remove('has-photo');
     node.textContent = letterOf(name);
-    if (!uid || !version) return;
-    const src = url(uid, version);
+    if (!src) return;
     const img = new Image();
     img.alt = '';
     img.decoding = 'async';
@@ -84,5 +90,5 @@
     throw { code: 'avatar-unreadable' };
   }
 
-  window.SocialkaAvatar = { fill, prepare, url, letterOf };
+  window.SocialkaAvatar = { fill, fillSrc, prepare, url, roomUrl, letterOf };
 })();
