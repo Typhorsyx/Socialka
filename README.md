@@ -197,3 +197,7 @@ Every slider kind has its own look (`rng-voice`, `rng-music`, `rng-level`, `rng-
 ## Delete account and privacy policy
 
 **Account → Delete account** removes the profile, nickname, photo, friendships (friends' lists update at once), push tokens and the Firebase sign-in (`DELETE /api/account` with `{"confirm":"delete"}`, 3 per minute). The order is Firestore first, Firebase Auth last, so a failure in the middle can simply be retried. The privacy policy (English, Ukrainian, Russian) is the static page `public/privacy.html`, linked from the account sheet; update its date when the data handling changes.
+
+## Animated avatars (GIF)
+
+In **Your account** the photo can be a GIF (up to 8 MB). The server (`avatar-gif.js`, library `sharp`) turns it into a light animated WebP (up to 160x160, capped at 300 KB, quality lowered automatically if needed) and keeps the first frame as a JPEG. The same avatar address serves the WebP to browsers that accept it and the JPEG to everything else; with the system "reduce motion" setting the first frame is shown. Limits: up to 300 frames, and one conversion at a time to save memory on small hosts. If `sharp` cannot be loaded, normal photos keep working and GIFs are rejected.

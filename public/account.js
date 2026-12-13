@@ -126,6 +126,9 @@
     'avatar-unreadable': 'Could not use this image. Try another photo.',
     'too-large': 'Could not use this image. Try another photo.',
     'avatar-input-too-big': 'The image file is too large.',
+    'avatar-gif-too-big': 'The GIF is too large (up to 8 MB).',
+    'avatar-too-heavy': 'This GIF is too long or too heavy. Try a shorter one.',
+    'avatar-gif-unsupported': 'Animated photos are not available right now.',
     network: 'No connection. Check the internet and try again.'
   };
   function errorText(error) {

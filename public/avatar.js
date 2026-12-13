@@ -1,15 +1,19 @@
 // Аватарки: общий помощник для карточки аккаунта, списка друзей и приглашений.
 // Фото хранит сервер (/api/account/avatar/:uid?v=версия). Здесь: показать фото или первую букву ника
 // и подготовить выбранную картинку (обрезать до квадрата, уменьшить, сжать в JPEG) перед загрузкой.
+// GIF уходит на сервер как есть: он делает из него лёгкий анимированный WebP (адрес тот же, анимацию получают браузеры с WebP,
+// а при «уменьшить движение» в системе берётся первый кадр, ?s=1).
 'use strict';
 
 (() => {
   const SIZE = 192; // сторона готовой аватарки в пикселях
   const MAX_BYTES = 36 * 1024; // сервер принимает до 40 КБ
   const MAX_INPUT_BYTES = 20 * 1024 * 1024;
+  const MAX_GIF_BYTES = 8 * 1024 * 1024; // сервер принимает гифки до 8 МБ
+  const reducedMotion = () => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
   const loaded = new Set(); // адреса, которые уже загружались: при перерисовке списка фото появляется сразу, без мигания буквы
 
-  const url = (uid, version) => `/api/account/avatar/${encodeURIComponent(uid)}?v=${encodeURIComponent(version)}`;
+  const url = (uid, version) => `/api/account/avatar/${encodeURIComponent(uid)}?v=${encodeURIComponent(version)}${reducedMotion() ? '&s=1' : ''}`;
   const letterOf = (name) => (Array.from(String(name || '').trim())[0] || '?').toUpperCase();
 
   // Показывает в node фото (если есть версия) или букву. Пока фото грузится или если оно не загрузилось, остаётся буква.
@@ -44,10 +48,20 @@
     });
   }
 
+  async function isGifFile(file) {
+    if (file.type === 'image/gif') return true;
+    if (file.type && file.type !== 'application/octet-stream') return false;
+    try { return /^GIF8[79]a$/.test(String.fromCharCode(...new Uint8Array(await file.slice(0, 6).arrayBuffer()))); } catch { return false; }
+  }
+
   // Файл с компьютера или телефона -> маленький JPEG (Blob). Кадр берётся по центру, поворот из EXIF браузер применяет сам.
   async function prepare(file) {
     if (!file || (file.type && !/^image\//.test(file.type))) throw { code: 'avatar-unreadable' };
     if (file.size > MAX_INPUT_BYTES) throw { code: 'avatar-input-too-big' };
+    if (await isGifFile(file)) {
+      if (file.size > MAX_GIF_BYTES) throw { code: 'avatar-gif-too-big' };
+      return new Blob([file], { type: 'image/gif' });
+    }
     let img;
     try { img = await loadImage(file); } catch { throw { code: 'avatar-unreadable' }; }
     const width = img.naturalWidth;

@@ -209,3 +209,77 @@ test('avatar: маршруты PUT / DELETE / GET через настоящий 
     assert.strictEqual((await fetch(`${base}/avatar/a`)).status, 404);
   } finally { server.close(); }
 });
+
+// Реальная анимированная гифка (sharp собирает её сам): 6 кадров 120x80.
+async function makeGif(frames = 6) {
+  const sharp = require('sharp');
+  const raw = Buffer.alloc(120 * 80 * 4 * frames);
+  for (let f = 0; f < frames; f += 1) {
+    for (let i = 0; i < 120 * 80; i += 1) {
+      const o = (f * 120 * 80 + i) * 4;
+      raw[o] = (f * 40) % 256; raw[o + 1] = (i % 120) * 2; raw[o + 2] = 200; raw[o + 3] = 255;
+    }
+  }
+  return sharp(raw, { raw: { width: 120, height: 80 * frames, channels: 4, pageHeight: 80 } }).gif({ loop: 0, delay: new Array(frames).fill(80) }).toBuffer();
+}
+
+test('avatar: GIF превращается в JPEG-кадр и анимированный WebP', async () => {
+  const sharp = require('sharp');
+  const { db, data } = fakeDb();
+  const accounts = createAccounts({ auth, db, webConfig: {} });
+  const a = await accounts.verifyToken('a');
+  const gif = await makeGif();
+  const profile = await accounts.setAvatar(a, gif);
+  assert.ok(profile.avatar > 0);
+  const doc = data.get('users/a');
+  assert.ok(inspectJpeg(Buffer.from(doc.avatar)));
+  const meta = await sharp(Buffer.from(doc.avatarAnim), { animated: true }).metadata();
+  assert.strictEqual(meta.format, 'webp');
+  assert.strictEqual(meta.pages, 6);
+  assert.strictEqual(meta.width, 160);
+  assert.ok(doc.avatarAnim.length < 300 * 1024);
+  const served = await accounts.getAvatar('a');
+  assert.ok(served.anim && served.bytes);
+  // обычная фотка после гифки убирает анимацию, удаление чистит всё
+  await accounts.setAvatar(a, fakeJpeg());
+  assert.strictEqual(data.get('users/a').avatarAnim, null);
+  await accounts.setAvatar(a, gif);
+  await accounts.removeAvatar(a);
+  assert.strictEqual(data.get('users/a').avatarAnim, null);
+  // одиночный кадр: только JPEG, без анимации
+  const still = await sharp({ create: { width: 90, height: 90, channels: 3, background: '#f00' } }).gif().toBuffer();
+  await accounts.setAvatar(a, still);
+  assert.strictEqual(data.get('users/a').avatarAnim, null);
+  assert.ok(data.get('users/a').avatar);
+  // битая «гифка» и слишком большая
+  await assert.rejects(accounts.setAvatar(a, Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(100, 3)])), { status: 400, code: 'avatar-invalid' });
+  await assert.rejects(accounts.setAvatar(a, Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(9 * 1024 * 1024)])), { status: 413, code: 'avatar-gif-too-big' });
+});
+
+test('avatar: маршрут GIF и выдача анимации по Accept', async () => {
+  const express = require('express');
+  const { db } = fakeDb();
+  const accounts = createAccounts({ auth, db, webConfig: {}, clientIp: () => '1.2.3.4' });
+  const app = express();
+  accounts.register(app, express);
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/account`;
+  try {
+    const put = await fetch(`${base}/avatar`, { method: 'PUT', headers: { Authorization: 'Bearer a', 'Content-Type': 'image/gif' }, body: await makeGif() });
+    assert.strictEqual(put.status, 200);
+    const { avatar } = await put.json();
+    const anim = await fetch(`${base}/avatar/a?v=${avatar}`, { headers: { Accept: 'image/avif,image/webp,*/*' } });
+    assert.strictEqual(anim.headers.get('content-type'), 'image/webp');
+    assert.match(anim.headers.get('vary'), /Accept/i);
+    assert.strictEqual(Buffer.from(await anim.arrayBuffer()).toString('latin1', 8, 12), 'WEBP');
+    const stat = await fetch(`${base}/avatar/a?v=${avatar}&s=1`, { headers: { Accept: 'image/webp' } });
+    assert.strictEqual(stat.headers.get('content-type'), 'image/jpeg');
+    await stat.arrayBuffer();
+    const old = await fetch(`${base}/avatar/a?v=${avatar}`, { headers: { Accept: 'image/png,*/*' } });
+    assert.strictEqual(old.headers.get('content-type'), 'image/jpeg');
+    await old.arrayBuffer();
+    const huge = await fetch(`${base}/avatar`, { method: 'PUT', headers: { Authorization: 'Bearer a', 'Content-Type': 'image/gif' }, body: Buffer.alloc(9 * 1024 * 1024, 1) });
+    assert.strictEqual(huge.status, 413);
+    await huge.arrayBuffer();
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

@@ -6,6 +6,7 @@
 // Если переменные окружения не заданы, аккаунты просто выключены и приложение работает как раньше (гостевой вход).
 
 const { getClientIp } = require('./clientip');
+const { convertGif, isGif, AvatarGifError, GIF_MAX_INPUT_BYTES } = require('./avatar-gif');
 
 const NICK_RE = /^[\p{L}\p{N}_.-]{3,20}$/u;
 const RESERVED_NICKS = new Set(['admin', 'administrator', 'socialka', 'support', 'system', 'moderator', 'guest']);
@@ -16,6 +17,8 @@ const AVATAR_MAX_SIDE = 256;
 const AVATAR_MIN_SIDE = 16;
 const AVATAR_CACHE_MS = 10 * 60 * 1000;
 const AVATAR_CACHE_MAX = 150;
+const AVATAR_CACHE_BYTES = 24 * 1024 * 1024; // анимированные аватарки тяжелее JPEG, поэтому кэш ограничен ещё и по байтам
+// GIF-аватарка: клиент шлёт гифку (до 8 МБ), сервер делает из неё JPEG-кадр (поле avatar) и анимированный WebP (поле avatarAnim), см. avatar-gif.js.
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const WEB_CONFIG_KEYS = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId', 'measurementId'];
 
@@ -132,10 +135,18 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
     return { uid: user.uid, email: user.email, emailVerified: user.emailVerified, nick: data?.nick || null, avatar: data?.avatar ? (Number(data.avatarAt) || 1) : null };
   }
 
-  function cacheAvatar(uid, at, bytes) {
+  function cacheAvatar(uid, at, bytes, anim = null) {
     avatarCache.delete(uid);
-    avatarCache.set(uid, { at, bytes, cachedAt: now() });
-    if (avatarCache.size > AVATAR_CACHE_MAX) avatarCache.delete(avatarCache.keys().next().value);
+    avatarCache.set(uid, { at, bytes, anim, cachedAt: now() });
+    let total = 0;
+    for (const entry of avatarCache.values()) total += entry.bytes.length + (entry.anim ? entry.anim.length : 0);
+    for (const key of avatarCache.keys()) {
+      if (avatarCache.size <= AVATAR_CACHE_MAX && total <= AVATAR_CACHE_BYTES) break;
+      if (key === uid) continue; // только что добавленную запись не выкидываем
+      const old = avatarCache.get(key);
+      total -= old.bytes.length + (old.anim ? old.anim.length : 0);
+      avatarCache.delete(key);
+    }
   }
 
   function notifyAvatar(uid, avatar) {
@@ -145,10 +156,18 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   async function setAvatar(user, bytes) {
     if (!user.emailVerified) throw new AccountError(403, 'email-not-verified', 'Confirm your email first.');
     if (!avatarLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
-    if (!inspectJpeg(bytes)) throw new AccountError(400, 'avatar-invalid', 'This image cannot be used as a photo.');
+    let still = bytes;
+    let anim = null;
+    if (isGif(bytes)) {
+      try { ({ still, anim } = await convertGif(bytes)); } catch (error) {
+        if (error instanceof AvatarGifError) throw new AccountError(error.code === 'avatar-gif-too-big' ? 413 : 400, error.code, 'This image cannot be used as a photo.');
+        throw error;
+      }
+    }
+    if (!inspectJpeg(still)) throw new AccountError(400, 'avatar-invalid', 'This image cannot be used as a photo.');
     const at = now();
-    await db.collection('users').doc(user.uid).set({ avatar: Buffer.from(bytes), avatarAt: at }, { merge: true });
-    cacheAvatar(user.uid, at, Buffer.from(bytes));
+    await db.collection('users').doc(user.uid).set({ avatar: Buffer.from(still), avatarAnim: anim ? Buffer.from(anim) : null, avatarAt: at }, { merge: true });
+    cacheAvatar(user.uid, at, Buffer.from(still), anim ? Buffer.from(anim) : null);
     notifyAvatar(user.uid, at);
     return getProfile(user);
   }
@@ -156,7 +175,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   async function removeAvatar(user) {
     if (!user.emailVerified) throw new AccountError(403, 'email-not-verified', 'Confirm your email first.');
     if (!avatarLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
-    await db.collection('users').doc(user.uid).set({ avatar: null, avatarAt: null }, { merge: true });
+    await db.collection('users').doc(user.uid).set({ avatar: null, avatarAnim: null, avatarAt: null }, { merge: true });
     avatarCache.delete(user.uid);
     notifyAvatar(user.uid, null);
     return getProfile(user);
@@ -170,8 +189,9 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
     if (!data?.avatar) { avatarCache.delete(uid); return null; }
     const bytes = Buffer.isBuffer(data.avatar) ? data.avatar : Buffer.from(data.avatar);
     const at = Number(data.avatarAt) || 1;
-    cacheAvatar(uid, at, bytes);
-    return { at, bytes };
+    const anim = data.avatarAnim ? (Buffer.isBuffer(data.avatarAnim) ? data.avatarAnim : Buffer.from(data.avatarAnim)) : null;
+    cacheAvatar(uid, at, bytes, anim);
+    return { at, bytes, anim };
   }
 
   async function setNick(user, value) {
@@ -255,7 +275,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
       res.json({ token: await desktopToken(user) });
     }));
     // Аватарка. PUT принимает сам JPEG (не JSON), поэтому свой разборщик тела с лимитом 40 КБ.
-    router.put('/avatar', express.raw({ type: 'image/jpeg', limit: AVATAR_MAX_BYTES }), wrap(async (req, res) => {
+    router.put('/avatar', express.raw({ type: 'image/jpeg', limit: AVATAR_MAX_BYTES }), express.raw({ type: 'image/gif', limit: GIF_MAX_INPUT_BYTES }), wrap(async (req, res) => {
       const user = await authenticate(req);
       if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AccountError(400, 'avatar-invalid', 'This image cannot be used as a photo.');
       res.json(await setAvatar(user, req.body));
@@ -272,8 +292,11 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
       const found = await getAvatar(uid);
       if (!found) throw new AccountError(404, 'not-found', 'No photo.');
       const current = String(req.query.v || '') === String(found.at);
+      // Анимацию отдаём тем, кто умеет WebP (все современные браузеры и обёртки) и не просил статику (?s=1, «уменьшить движение»).
+      const wantsAnim = Boolean(found.anim) && !req.query.s && /image\/webp/i.test(String(req.headers.accept || ''));
       res.set('Cache-Control', current ? 'public, max-age=31536000, immutable' : 'no-cache');
-      res.type('image/jpeg').send(found.bytes);
+      res.vary('Accept');
+      res.type(wantsAnim ? 'image/webp' : 'image/jpeg').send(wantsAnim ? found.anim : found.bytes);
     }));
     // Ошибки разбора тела запроса (слишком большое, битый JSON) отдаём как JSON, а не как страницу Express.
     router.use((error, _req, res, next) => {
