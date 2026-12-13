@@ -179,6 +179,25 @@ test('антиспам чата: повтор и флуд дают предуп�
   });
 });
 
+test('мьют чата не снимается выходом и повторным входом', async () => {
+  await withServer(async (make) => {
+    const { host, created } = await newRoom(make);
+    const bob = await join(make, created.roomCode, 'Bob', 'c-bob');
+    await bob.next('joined');
+    for (let i = 0; i < 6; i += 1) bob.send({ type: 'chat', text: `m${i}` });
+    for (let i = 0; i < 3; i += 1) bob.send({ type: 'chat', text: `flood${i}` });
+    const codes = [];
+    for (let i = 0; i < 3; i += 1) codes.push((await bob.next('error')).code);
+    assert.ok(codes.includes('chat-muted'));
+    bob.send({ type: 'leave' });
+    await host.next('peer-left');
+    const again = await join(make, created.roomCode, 'Bob', 'c-bob');
+    await again.next('joined');
+    again.send({ type: 'chat', text: 'i am back' });
+    assert.equal((await again.next('error')).code, 'chat-muted');
+  });
+});
+
 test('очередь музыки: один человек не занимает больше 30 мест', async () => {
   await withServer(async (make) => {
     const { host, created } = await newRoom(make);

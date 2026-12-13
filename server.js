@@ -527,6 +527,7 @@ function createRoomRecord(code, options, hostId) {
     chat: [],
     bans: new Map(),
     reports: new Map(),
+    chatState: new Map(),
     members: new Map()
   };
 }
@@ -849,20 +850,32 @@ function handleReport(socket, message) {
   console.log(`[room] report ${room.code} ${String(target.peerId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)} total=${reporters.size}`);
 }
 
-function chatMutedError(socket, member, now) {
-  const seconds = Math.max(1, Math.ceil((member.chatMutedUntil - now) / 1000));
+// Состояние чата хранится в комнате по clientId, а не на участнике/сокете: выход и вход или реконнект его не сбрасывают.
+const CHAT_STATE_MAX = 200;
+function chatStateFor(room, clientId) {
+  let state = room.chatState.get(clientId);
+  if (!state) {
+    if (room.chatState.size >= CHAT_STATE_MAX) room.chatState.delete(room.chatState.keys().next().value);
+    state = { times: [], strikes: [], mutedUntil: 0, last: null };
+    room.chatState.set(clientId, state);
+  }
+  return state;
+}
+
+function chatMutedError(socket, state, now) {
+  const seconds = Math.max(1, Math.ceil((state.mutedUntil - now) / 1000));
   send(socket, { type: 'error', code: 'chat-muted', message: `You are muted in chat for ${seconds} seconds because of spam.`, params: { seconds } });
 }
 
-// Нарушение лимита чата: 3 за минуту = мьют чата на минуту (счётчик на участнике, переживает переподключение).
-function chatViolation(socket, member, now, code, message) {
-  member.chatStrikes = (member.chatStrikes || []).filter((time) => now - time < CHAT_STRIKE_WINDOW_MS);
-  member.chatStrikes.push(now);
-  if (member.chatStrikes.length >= CHAT_STRIKES_MAX) {
-    member.chatStrikes = [];
-    member.chatMutedUntil = now + CHAT_MUTE_MS;
+// Нарушение лимита чата: 3 за минуту = мьют чата на минуту.
+function chatViolation(socket, member, state, now, code, message) {
+  state.strikes = state.strikes.filter((time) => now - time < CHAT_STRIKE_WINDOW_MS);
+  state.strikes.push(now);
+  if (state.strikes.length >= CHAT_STRIKES_MAX) {
+    state.strikes = [];
+    state.mutedUntil = now + CHAT_MUTE_MS;
     console.log(`[chat] mute ${socket.roomCode} ${String(member.peerId).slice(0, 12)}`);
-    return chatMutedError(socket, member, now);
+    return chatMutedError(socket, state, now);
   }
   send(socket, { type: 'error', code, message });
 }
@@ -876,12 +889,13 @@ function handleChat(socket, message) {
   const text = Array.from(message.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
   if (!text) return;
   const now = Date.now();
-  if (member.chatMutedUntil > now) return chatMutedError(socket, member, now);
-  socket.chatTimes = (socket.chatTimes || []).filter((time) => now - time < CHAT_RATE_WINDOW_MS);
-  if (socket.chatTimes.length >= CHAT_RATE_MAX) return chatViolation(socket, member, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
-  if (member.lastChat && member.lastChat.text === text && now - member.lastChat.at < CHAT_DUPLICATE_WINDOW_MS) return chatViolation(socket, member, now, 'chat-duplicate', 'Do not repeat the same message.');
-  socket.chatTimes.push(now);
-  member.lastChat = { text, at: now };
+  const state = chatStateFor(room, member.clientId);
+  if (state.mutedUntil > now) return chatMutedError(socket, state, now);
+  state.times = state.times.filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (state.times.length >= CHAT_RATE_MAX) return chatViolation(socket, member, state, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
+  if (state.last && state.last.text === text && now - state.last.at < CHAT_DUPLICATE_WINDOW_MS) return chatViolation(socket, member, state, now, 'chat-duplicate', 'Do not repeat the same message.');
+  state.times.push(now);
+  state.last = { text, at: now };
   const entry = { id: randomUUID(), from: member.peerId, name: member.name, text, at: now };
   room.chat.push(entry);
   if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
