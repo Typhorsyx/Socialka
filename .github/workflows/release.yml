@@ -145,15 +145,20 @@ jobs:
           name: ios
           path: out/*.ipa
 
+  # exe + apk are published as soon as they are built; iOS never blocks the release.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [version, windows, android, ios]
+    needs: [version, windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows
           path: assets
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: assets
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,3 +170,20 @@ jobs:
           else
             gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "Socialka $TAG" --generate-notes
           fi
+
+  # the ipa is added to the already published release whenever iOS finishes
+  release-ios:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios
+          path: assets
+      - name: Attach IPA to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la assets
+          gh release upload "${GITHUB_REF_NAME}" assets/* --clobber --repo "$GITHUB_REPOSITORY"
