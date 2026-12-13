@@ -271,8 +271,11 @@
       if (!el.nickInput.value) el.nickInput.value = profile?.nick || suggestNick(auth?.currentUser);
     } else if (name === 'profile') {
       configure({ title: 'Your account', intro: `${profile?.nick || ''} · ${profile?.email || ''}`, avatar: true, secondary: { label: 'Change nickname', run: () => { nickEditing = true; el.nickInput.value = profile?.nick || ''; showView('nick'); } },
-        linkA: { label: 'Sign out', run: signOut } });
+        linkA: { label: 'Sign out', run: signOut }, linkB: { label: 'Delete account', run: () => showView('delete') } });
       renderAvatarField();
+    } else if (name === 'delete') {
+      configure({ title: 'Delete account', intro: t('This permanently deletes your account, nickname, photo and friends list. It cannot be undone.'), submit: 'Delete account forever',
+        linkA: { label: 'Back', run: () => showView('profile') } });
     }
   }
 
@@ -405,6 +408,9 @@
         setStatus(t('If this email has an account, a letter with a link is on its way.'), true);
       } else if (view === 'verify') {
         await checkVerified(false);
+      } else if (view === 'delete') {
+        await api('DELETE', '', { confirm: 'delete' });
+        await signOut();
       } else if (view === 'nick') {
         const data = await api('POST', '/nick', { nick: el.nickInput.value });
         profile = { uid: data.uid, email: data.email, emailVerified: true, nick: data.nick, avatar: data.avatar || null };

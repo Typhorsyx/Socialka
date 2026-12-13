@@ -326,9 +326,23 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
     socket.on('close', detach);
   }
 
+  // Аккаунт удалён (см. accounts.deleteAccount): закрываем его соединения, убираем приглашения, друзьям обновляем список.
+  function accountDeleted(uid) {
+    const friendIds = [...(idsCache.get(uid) || [])];
+    dropInvites((invite) => invite.from === uid || invite.to === uid, 'unfriended');
+    for (const socket of [...(sockets.get(uid) || [])]) {
+      send(socket, { type: 'account-deleted' });
+      try { socket.close?.(1000); } catch { /* уже закрыт */ }
+    }
+    sockets.delete(uid);
+    idsCache.delete(uid);
+    profileCache.delete(uid);
+    for (const friendId of friendIds) pushState(friendId);
+  }
+
   function close() { clearInterval(sweepTimer); }
 
-  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState, sendInvite, declineInvite, sweepInvites, roomClosed, avatarChanged, close };
+  return { handleConnection, isOnline, search, request, accept, decline, cancel, remove, loadState, sendInvite, declineInvite, sweepInvites, roomClosed, avatarChanged, accountDeleted, close };
 }
 
 module.exports = { createFriendHub, HubError, pairId };

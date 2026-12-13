@@ -193,3 +193,7 @@ Settings, Advanced has **Keep the screen on during calls**. The screen wake lock
 ## Sliders
 
 Every slider kind has its own look (`rng-voice`, `rng-music`, `rng-level`, `rng-seek`, `rng-screen` in `style.css`). The filled part and the percent label (0–100%, for voice, music volume and the level sent to everyone) are set by `paintRange()` in `app.js`; call it after changing a slider's value from code. `firestore.rules` holds the Firestore rules (deny everything, the server uses firebase-admin); publish it in Firebase, Firestore, Rules.
+
+## Delete account and privacy policy
+
+**Account → Delete account** removes the profile, nickname, photo, friendships (friends' lists update at once), push tokens and the Firebase sign-in (`DELETE /api/account` with `{"confirm":"delete"}`, 3 per minute). The order is Firestore first, Firebase Auth last, so a failure in the middle can simply be retried. The privacy policy (English, Ukrainian, Russian) is the static page `public/privacy.html`, linked from the account sheet; update its date when the data handling changes.

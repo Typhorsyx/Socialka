@@ -108,6 +108,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   const desktopLimiter = createLimiter(10, 60000, now);
   const avatarLimiter = createLimiter(8, 60000, now);
   const avatarReadLimiter = createLimiter(600, 60000, now);
+  const deleteLimiter = createLimiter(3, 60000, now);
   const avatarCache = new Map(); // uid -> { at, bytes, cachedAt }; сервер один, поэтому кэш безопасен, плюс срок жизни 10 минут
 
   async function verifyToken(token) {
@@ -189,6 +190,28 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
     return getProfile(user);
   }
 
+  // Удаление аккаунта: профиль, ник, друзья и заявки, push-токены, затем сама запись в Firebase Auth.
+  // Порядок важен: Auth удаляем последним, поэтому при сбое посередине можно просто нажать «удалить» ещё раз.
+  async function deleteAccount(user) {
+    if (!deleteLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
+    const userRef = db.collection('users').doc(user.uid);
+    const userSnap = await userRef.get();
+    const nickLower = userSnap.exists ? userSnap.data()?.nickLower : null;
+    const removeAll = async (query) => { const snap = await query.get(); await Promise.all(snap.docs.map((doc) => doc.ref.delete())); };
+    await removeAll(db.collection('friendships').where('users', 'array-contains', user.uid));
+    await removeAll(db.collection('pushTokens').where('uid', '==', user.uid));
+    if (nickLower) {
+      const nickRef = db.collection('nicks').doc(nickLower);
+      const nickSnap = await nickRef.get();
+      if (nickSnap.exists && nickSnap.data().uid === user.uid) await nickRef.delete();
+    }
+    await userRef.delete();
+    await auth.deleteUser(user.uid);
+    avatarCache.delete(user.uid);
+    try { api.onAccountDeleted?.(user.uid); } catch (error) { console.log(`[account] delete hook failed ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 100)}`); }
+    console.log(`[account] deleted ${String(user.uid).slice(0, 8)}`);
+  }
+
   // Этап G3: вход через Google в Windows-приложении. Окно Electron Google не пускает, поэтому человек входит в системном браузере
   // на странице /desktop-login.html, а сервер по его ID-токену выдаёт короткоживущий (до часа) custom-токен для приложения (signInWithCustomToken).
   // Токен выдаётся только тому, кто уже вошёл (проверяем ID-токен), и только для его собственного uid.
@@ -220,6 +243,12 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
       const user = await authenticate(req);
       if (!nickLimiter(user.uid)) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
       res.json(await setNick(user, req.body?.nick));
+    }));
+    router.delete('/', wrap(async (req, res) => {
+      const user = await authenticate(req);
+      if (req.body?.confirm !== 'delete') throw new AccountError(400, 'confirm-required', 'Confirmation is required.');
+      await deleteAccount(user);
+      res.json({ ok: true });
     }));
     router.post('/desktop-token', wrap(async (req, res) => {
       const user = await authenticate(req);
@@ -256,7 +285,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   }
 
   // onAvatarChange(uid, avatar): сюда сервер подключает рассылку друзьям (см. server.js).
-  const api = { enabled: true, db, messaging, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, onAvatarChange: null };
+  const api = { enabled: true, db, messaging, register, authenticate, verifyToken, getProfile, setNick, desktopToken, setAvatar, removeAvatar, getAvatar, deleteAccount, onAvatarChange: null, onAccountDeleted: null };
   return api;
 }
 

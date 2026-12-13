@@ -351,6 +351,7 @@ const friendHub = accounts ? createFriendHub({
   rooms: { member: roomMemberForInvite, exists: (code) => rooms.has(normalizeRoomCode(String(code))) }
 }) : null;
 if (accounts && friendHub) accounts.onAvatarChange = (uid, avatar) => friendHub.avatarChanged(uid, avatar);
+if (accounts && friendHub) accounts.onAccountDeleted = (uid) => friendHub.accountDeleted(uid);
 accountWss.on('connection', (socket) => {
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; });
