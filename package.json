@@ -1,6 +1,6 @@
 {
   "name": "socialka",
-  "version": "1.1.1",
+  "version": "1.1.3",
   "private": true,
   "description": "A simple room-based voice call app",
   "main": "server.js",
