@@ -695,7 +695,6 @@ function screenUpdateButton() {
   screenShareButton.title = label;
   screenShareButton.querySelector('.icon-share')?.toggleAttribute('hidden', sharing);
   screenShareButton.querySelector('.icon-stop')?.toggleAttribute('hidden', !sharing);
-  document.querySelector('.call-bar')?.classList.toggle('has-share', supported);
 }
 
 function screenSyncPrefsUi() {

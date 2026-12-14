@@ -583,7 +583,20 @@ const I18N_DICTIONARY = {
     'Only the room host can allow removed participants back.': 'Дозволяти вилученим повертатися може лише господар кімнати.',
     'You are muted in chat for {seconds} seconds because of spam.': 'Чат для вас вимкнено на {seconds} с через спам.',
     'Do not repeat the same message.': 'Не повторюйте те саме повідомлення.',
-    'You can add up to {max} tracks to the queue.': 'У чергу можна додати до {max} треків.'
+    'You can add up to {max} tracks to the queue.': 'У чергу можна додати до {max} треків.',
+    'More': 'Ще',
+    'Raise hand': 'Підняти руку',
+    'Lower hand': 'Опустити руку',
+    'Hand raised': 'Рука піднята',
+    '{name} raised a hand': '{name} піднімає руку',
+    'Call bar': 'Панель дзвінка',
+    'Raise hand button on the call bar': 'Кнопка «Підняти руку» на панелі',
+    'Share screen button on the call bar': 'Кнопка показу екрана на панелі',
+    'By default these buttons are in the “More” menu. The camera button always stays there.': 'За замовчуванням ці кнопки лежать у меню «Ще». Кнопка камери завжди залишається там.',
+    'The “More” menu': 'Меню «Ще»',
+    'Three dots hide the extra buttons so the bar stays calm: raise hand, share screen and camera. Tap them to open the menu.': 'Три крапки ховають додаткові кнопки, щоб панель лишалась спокійною: підняти руку, показ екрана і камера. Натисніть їх, щоб відкрити меню.',
+    'Raise your hand': 'Підніміть руку',
+    'Let the room know you want to speak. Everyone sees a hand next to your name. Press it again to lower it. You can move this button to the bar in Settings.': 'Дайте кімнаті знати, що хочете говорити. Усі бачать руку біля вашого імені. Натисніть ще раз, щоб опустити. Цю кнопку можна винести на панель у налаштуваннях.'
   }
 };
 

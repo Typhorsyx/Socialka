@@ -679,6 +679,16 @@ function renderParticipants() {
       cameraBadge.title = t('Camera is on');
       details.append(cameraBadge);
     }
+    if (participant.hand) {
+      const handBadge = document.createElement('span');
+      handBadge.className = 'participant-hand';
+      handBadge.textContent = '✋';
+      handBadge.setAttribute('role', 'img');
+      handBadge.setAttribute('aria-label', t('Hand raised'));
+      handBadge.title = t('Hand raised');
+      details.append(handBadge);
+      card.classList.add('has-hand');
+    }
     if (participant.isLocal) {
       const you = document.createElement('span');
       you.className = 'participant-you';
@@ -728,6 +738,7 @@ function renderParticipants() {
   }
   updateMediaSessionMetadata();
   renderRoomSettingsPanel();
+  if (typeof handRender === 'function') handRender();
 }
 
 function updatePeerParticipantState(peerId, state) {
@@ -2074,6 +2085,7 @@ async function handleSignal(message) {
         isLocal: false,
         avatar: typeof peer === 'object' && peer.avatar ? peer.avatar : (preserveParticipants && previous ? previous.avatar : null),
         muted: typeof peer === 'object' && peer.muted === true,
+        hand: typeof peer === 'object' && peer.hand === true,
         connectionState: preserveParticipants && previous?.connectionState
           ? previous.connectionState
           : 'Connecting'
@@ -2083,6 +2095,7 @@ async function handleSignal(message) {
     void sendIdentify();
     // After a reconnect the server may not know our state: tell it if the microphone is muted.
     if (participants.get(localPeerId)?.muted) send({ type: 'mute', muted: true });
+    if (typeof handResync === 'function') handResync();
     musicApplyRoomMusic(message.music);
     screenApplyScreens(message.screens, message.screenMax, true);
     cameraApplyCameras(message.cameras, message.cameraMax, true);
@@ -2107,7 +2120,7 @@ async function handleSignal(message) {
     roomFirstPeerId = message.firstPeerId || roomFirstPeerId;
     clearTimeout(peerLeftTimers.get(peerId));
     peerLeftTimers.delete(peerId);
-    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, avatar: message.avatar || null, muted: message.muted === true, speaking: false, connectionState: 'Connecting' });
+    participants.set(peerId, { name: message.name || t('Guest'), isLocal: false, avatar: message.avatar || null, muted: message.muted === true, hand: message.hand === true, speaking: false, connectionState: 'Connecting' });
     renderParticipants();
     const existingConnection = peerConnections.get(peerId);
     if (existingConnection) updatePeerParticipantState(peerId, existingConnection.connectionState);
@@ -2128,6 +2141,8 @@ async function handleSignal(message) {
       if (mutedPeer.muted) mutedPeer.speaking = false;
       renderParticipants();
     }
+  } else if (message.type === 'peer-hand') {
+    if (typeof handApplyPeer === 'function') handApplyPeer(message.peerId, message.raised === true);
   } else if (message.type === 'room-settings') {
     roomSettings = message.settings || roomSettings;
     updateRoomHeading();

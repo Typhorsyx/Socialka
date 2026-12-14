@@ -304,7 +304,8 @@ function cameraCloseSetup() {
   cameraSetup.token += 1;
   cameraStopPreview();
   cameraSetupOverlay.hidden = true;
-  cameraButton?.focus({ preventScroll: true });
+  // Кнопка камеры лежит в закрытом меню «Ещё»: тогда фокус возвращаем на «Ещё».
+  (cameraButton && cameraButton.offsetParent ? cameraButton : document.querySelector('#more-button'))?.focus({ preventScroll: true });
 }
 
 function cameraChooseFacing(facing) {
@@ -744,7 +745,6 @@ function cameraUpdateButton() {
   cameraButton.title = label;
   cameraButton.querySelector('.icon-camera')?.toggleAttribute('hidden', on);
   cameraButton.querySelector('.icon-camera-off')?.toggleAttribute('hidden', !on);
-  document.querySelector('.call-bar')?.classList.toggle('has-camera', supported);
 }
 
 function cameraRender() {

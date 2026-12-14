@@ -60,6 +60,8 @@ const WS_RATE_MAX_DROPS = Number(process.env.WS_RATE_MAX_DROPS) || 200;
 // «кто сейчас показывает экран» и пересылает просьбу зрителя «не присылай мне картинку» (screen-watch).
 // Показывать экран может каждый; одновременно в комнате не больше MAX_SCREEN_SHARES показов (у каждого показа своя нагрузка на сеть).
 const MAX_SCREEN_SHARES = Math.max(1, Math.floor(Number(process.env.MAX_SCREEN_SHARES)) || 4);
+const HAND_RATE_WINDOW_MS = 10000;
+const HAND_RATE_MAX = 10;
 const SCREEN_RATE_WINDOW_MS = 10000;
 const SCREEN_RATE_MAX = 20;
 // Камера: как и показ экрана, видео идёт напрямую между участниками; сервер хранит только «у кого включена камера»
@@ -601,7 +603,7 @@ function joinMessage(room, member, peers, resumed, created = false) {
     roomCode: room.code,
     peerId: member.peerId,
     name: member.name,
-    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true, ...(peer.avatar ? { avatar: peer.avatar } : {}) })),
+    peers: peers.map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true, hand: peer.handRaised === true, ...(peer.avatar ? { avatar: peer.avatar } : {}) })),
     firstPeerId: room.members.keys().next().value || member.peerId,
     resumed,
     settings: publicRoomSettings(room),
@@ -788,16 +790,17 @@ function handleJoinRoom(socket, message, check = null) {
   const restarted = resumed && message.fresh === true;
   if (restarted) for (const peer of peers) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'leave' });
   // The app was reopened: whatever this person was sharing before is gone.
+  if (restarted) member.handRaised = false;
   const lostScreen = restarted && Boolean(member.screen);
   if (lostScreen) member.screen = null;
   const lostCamera = restarted && Boolean(member.camera);
   if (lostCamera) member.camera = null;
   send(socket, joinMessage(room, member, peers, resumed && !restarted));
   if (!resumed || restarted) {
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, hand: member.handRaised === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value });
   } else if (wasDisconnected && peers.length) {
     // Peers may have discarded an old connection while this session was away.
-    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value, resumed: true });
+    for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, hand: member.handRaised === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value, resumed: true });
   }
   broadcastRoomSettings(room);
   broadcastMusic(room);
@@ -872,6 +875,20 @@ function handleMute(socket, message) {
   if ((member.muted === true) === message.muted) return;
   member.muted = message.muted;
   for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-muted', peerId: member.peerId, muted: member.muted });
+}
+
+// Поднятая рука: просто флажок участника, остальным уходит peer-hand. Частые переключения режем, чтобы не засыпать комнату уведомлениями.
+function handleHand(socket, message) {
+  const context = socketMember(socket);
+  if (!context || typeof message.raised !== 'boolean') return;
+  const { room, member } = context;
+  if ((member.handRaised === true) === message.raised) return;
+  const now = Date.now();
+  socket.handTimes = (socket.handTimes || []).filter((time) => now - time < HAND_RATE_WINDOW_MS);
+  if (socket.handTimes.length >= HAND_RATE_MAX) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  socket.handTimes.push(now);
+  member.handRaised = message.raised;
+  for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-hand', peerId: member.peerId, raised: member.handRaised });
 }
 
 // Аватарка в комнате. Комната анонимна, поэтому клиент после входа присылает Firebase-токен (сообщение identify):
@@ -1438,6 +1455,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'unban') return handleUnban(socket, message);
     if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
+    if (message.type === 'hand') return handleHand(socket, message);
     if (message.type === 'identify') return guard(socket, handleIdentify(socket, message));
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);
