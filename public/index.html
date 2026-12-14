@@ -28,6 +28,7 @@
   <script src="/account.js" defer></script>
   <script src="/friends.js" defer></script>
   <script src="/push.js" defer></script>
+  <script src="/call-ui.js" defer></script>
   <script src="/tour.js" defer></script>
 </head>
 <body>
@@ -110,16 +111,22 @@
       </section>
       <div class="call-main">
       <div class="call-top">
-        <p class="room-label"><span id="active-room-name"></span><small><span data-i18n>Code</span> <strong id="active-room"></strong></small></p>
+        <p class="room-label"><span id="active-room-name"></span><small class="room-code-line"><span data-i18n>Code</span> <button id="active-room" class="room-code is-hidden" type="button" aria-label="Show room code" data-i18n-attr="aria-label"></button><button id="room-code-toggle" class="room-code-toggle" type="button" aria-pressed="false" aria-label="Show room code" data-i18n-attr="aria-label"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg></button></small></p>
         <span id="status-pill" class="status-pill connecting"><span class="status-pill-dot"></span><span id="status-pill-text">Connecting</span></span>
       </div>
-      <div class="invite-card">
-        <div class="invite-text"><strong data-i18n>Invite friends</strong><span data-i18n>Send them the link or the code. That is all they need.</span></div>
-        <div class="invite-actions">
-          <button id="copy-invite-link" class="invite-primary" type="button" data-i18n>Copy invite link</button>
-          <button id="copy-room-code" class="invite-secondary" type="button" data-i18n>Copy code</button>
-          <button id="invite-friend-open" class="invite-secondary invite-friend" type="button" hidden data-i18n>Invite a friend</button>
+      <div id="call-invite-card" class="invite-card">
+        <div class="invite-head">
+          <div class="invite-text"><strong data-i18n>Invite friends</strong></div>
+          <button id="invite-toggle" class="invite-toggle" type="button" aria-expanded="true" aria-controls="invite-body" aria-label="Hide invite options" data-i18n-attr="aria-label"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
         </div>
+        <div id="invite-body" class="invite-body"><div class="invite-body-inner">
+          <p class="invite-sub" data-i18n>Send them the link or the code. That is all they need.</p>
+          <div class="invite-actions">
+            <button id="copy-invite-link" class="invite-primary" type="button" data-i18n>Copy invite link</button>
+            <button id="copy-room-code" class="invite-secondary" type="button" data-i18n>Copy code</button>
+            <button id="invite-friend-open" class="invite-secondary invite-friend" type="button" hidden data-i18n>Invite a friend</button>
+          </div>
+        </div></div>
       </div>
       <p id="room-toast" class="room-toast" role="status" aria-live="polite"></p>
       <section id="screen-local" class="screen-local" hidden>
@@ -204,7 +211,7 @@
         </button>
         <button id="leave-button" class="leave-button call-action" type="button">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/></svg>
-          <span data-i18n>Leave call</span>
+          <span data-i18n>Leave</span>
         </button>
       </div>
     </section>

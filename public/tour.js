@@ -66,7 +66,7 @@
       { icon: 'bars', title: 'You are ready!', text: 'Enter a code or create a room and invite friends. A short guide to the call screen starts the first time you join a room.', done: 'Let us go' }
     ],
     call: [
-      { icon: '🎧', target: '#call-screen .call-top', title: 'You are in the room', text: 'Here are the room name, its code and the connection status.' },
+      { icon: '🎧', target: '#call-screen .call-top', title: 'You are in the room', text: 'Here are the room name, its code (tap it to show it, tap again to copy) and the connection status.' },
       { icon: '🔗', target: '#call-screen .invite-card', title: 'Invite friends', text: 'Copy the invite link or the code and send it to friends. They can join without an account.' },
       { icon: '👥', target: ['#participants-list', '#call-screen .section-head'], title: 'Participants', text: 'Everyone in the room is listed here. A ring around an avatar lights up when someone speaks, and a crossed-out microphone means they are muted.' },
       { icon: '🎤', target: '#mute-button', title: 'Microphone', text: 'Turn your microphone off and on. Everyone sees a crossed-out icon next to your name when you are muted.' },

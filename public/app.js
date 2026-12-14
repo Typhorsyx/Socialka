@@ -646,7 +646,8 @@ function renderParticipants() {
     const connectionState = connectionStateKey(participant.isLocal ? 'You' : (participant.connectionState || 'Waiting for connection'));
     state.textContent = t(connectionState);
     state.dataset.state = connectionState.toLowerCase().replace(/\s+/g, '-');
-    content.append(details, state);
+    if (participant.isLocal) content.append(details); // «Ви» уже есть значком рядом с именем
+    else content.append(details, state);
 
     let volume = null;
     if (!participant.isLocal) {
@@ -1967,7 +1968,8 @@ async function handleSignal(message) {
     roomInput.value = roomCode;
     updateRoomHeading();
     pendingRoomAction = { type: 'join', roomCode, password: currentRoomPassword };
-    showRoomToast(t('Room created: {code}', { code: roomCode }));
+    // Код в сообщении показываем, только если он не скрыт на экране (чтобы не засветить его в показе экрана)
+    showRoomToast(document.querySelector('#active-room')?.classList.contains('is-hidden') ? t('Room created.') : t('Room created: {code}', { code: roomCode }));
     message = { ...message, type: 'joined' };
   }
   if (message.type === 'joined') {

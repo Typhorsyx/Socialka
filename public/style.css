@@ -673,3 +673,35 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
 }
 @media (max-width: 380px) { .call-bar #mute-button svg { display: none !important; } }
 @media (max-width: 340px) { .call-bar button { font-size: 13px; } }
+
+/* Call screen: room code chip, collapsible invite card, wide layout on a laptop */
+.room-code-line { display: flex; align-items: center; gap: 8px; }
+.room-code { min-height: 0; padding: 3px 12px; border: 1px dashed rgba(154, 233, 210, .5); border-radius: 10px; background: rgba(154, 233, 210, .1); color: var(--accent); font-size: 18px; font-weight: 800; letter-spacing: .14em; line-height: 1.3; }
+.room-code.is-hidden { font-size: 0; letter-spacing: 0; }
+.room-code.is-hidden::after { content: '\2022\2022\2022\2022\2022\2022'; font-size: 18px; letter-spacing: .14em; color: var(--text-soft); }
+.room-code-toggle { display: grid; place-items: center; width: 34px; min-height: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); color: var(--text-soft); }
+.room-code-toggle .eye-off { display: none; }
+.room-code-toggle.is-on .eye-on { display: none; }
+.room-code-toggle.is-on .eye-off { display: block; }
+.invite-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.invite-toggle { flex: none; display: grid; place-items: center; width: 34px; min-height: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); color: var(--text-soft); }
+.invite-toggle svg { transition: transform .3s ease; }
+.invite-card.is-collapsed .invite-toggle svg { transform: rotate(180deg); }
+.invite-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .3s ease; }
+.invite-body-inner { min-height: 0; overflow: hidden; display: grid; gap: 12px; }
+.invite-body-inner > :first-child { margin-top: 12px; }
+.invite-sub { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.invite-card.is-collapsed { gap: 0; padding-top: 10px; padding-bottom: 10px; }
+.invite-card.is-collapsed .invite-body { grid-template-rows: 0fr; }
+.invite-card.is-collapsed .invite-body-inner { visibility: hidden; transition: visibility 0s .3s; }
+@media (prefers-reduced-motion: reduce) { .invite-body, .invite-toggle svg { transition: none; } }
+@media (min-width: 980px) {
+  .app-shell.in-call:not(.screen-active) { width: min(100%, 940px); }
+  .app-shell.in-call:not(.screen-active) .call-main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-auto-flow: row dense; column-gap: 22px; align-items: start; }
+  .app-shell.in-call:not(.screen-active) .call-main > * { grid-column: 1 / -1; }
+  .app-shell.in-call:not(.screen-active) .call-main > #call-invite-card,
+  .app-shell.in-call:not(.screen-active) .call-main > .section-head,
+  .app-shell.in-call:not(.screen-active) .call-main > #participants-list { grid-column: 1; }
+  .app-shell.in-call:not(.screen-active) .call-main > #music-panel { grid-column: 2; grid-row: 2 / span 4; }
+  .app-shell.in-call:not(.screen-active) .call-bar { width: 100%; max-width: 520px; margin-left: auto; margin-right: auto; }
+}
