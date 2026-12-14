@@ -31,6 +31,7 @@ test('CSP: режим по умолчанию report-only, enforce по пере
     assert.equal(headers['x-frame-options'], 'DENY');
     assert.match(headers['strict-transport-security'], /max-age=/);
     assert.match(headers['permissions-policy'], /microphone=\(self\)/);
+    assert.match(headers['permissions-policy'], /camera=\(self\)/);
   }
 });
 

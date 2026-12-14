@@ -12,6 +12,7 @@ plist_path = APP / "Info.plist"
 if not plist_path.exists(): fail(f"{plist_path} not found")
 with open(plist_path, "rb") as f: plist = plistlib.load(f)
 plist["NSMicrophoneUsageDescription"] = "Socialka needs the microphone for voice calls with your friends."
+plist["NSCameraUsageDescription"] = "Socialka uses the camera only when you choose to show yourself to the people in your room."
 modes = list(plist.get("UIBackgroundModes", []))
 if "audio" not in modes: modes.append("audio")
 plist["UIBackgroundModes"] = modes

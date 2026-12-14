@@ -29,7 +29,7 @@ function buildCsp(directives = CSP_DIRECTIVES) {
 }
 
 const PERMISSIONS_POLICY = [
-  'microphone=(self)', 'display-capture=(self)', 'fullscreen=(self)', 'picture-in-picture=(self)', 'autoplay=(self)',
+  'microphone=(self)', 'camera=(self)', 'display-capture=(self)', 'fullscreen=(self)', 'picture-in-picture=(self)', 'autoplay=(self)',
   'geolocation=()', 'payment=()', 'usb=()', 'serial=()', 'bluetooth=()'
 ].join(', ');
 

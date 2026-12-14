@@ -62,6 +62,12 @@ const WS_RATE_MAX_DROPS = Number(process.env.WS_RATE_MAX_DROPS) || 200;
 const MAX_SCREEN_SHARES = Math.max(1, Math.floor(Number(process.env.MAX_SCREEN_SHARES)) || 4);
 const SCREEN_RATE_WINDOW_MS = 10000;
 const SCREEN_RATE_MAX = 20;
+// Камера: как и показ экрана, видео идёт напрямую между участниками; сервер хранит только «у кого включена камера»
+// и пересылает просьбу зрителя «не присылай мне картинку» (camera-watch). Звук камеры не нужен: голос идёт своим каналом.
+// Лимит нужен потому, что в полной сетке каждая камера грузит исходящий канал на каждого зрителя.
+const MAX_CAMERAS = Math.max(1, Math.floor(Number(process.env.MAX_CAMERAS)) || 6);
+const CAMERA_RATE_WINDOW_MS = 10000;
+const CAMERA_RATE_MAX = 20;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const app = express();
 app.disable('x-powered-by');
@@ -206,6 +212,20 @@ function publicScreens(room) {
 
 function broadcastScreens(room) {
   const message = { type: 'screens', screens: publicScreens(room), max: MAX_SCREEN_SHARES };
+  for (const member of onlineMembers(room)) send(member.socket, message);
+}
+
+// Список включённых камер в комнате: только peerId и время включения (что именно снимает камера, сервер не знает).
+function publicCameras(room) {
+  const list = [];
+  for (const member of room.members.values()) {
+    if (member.camera) list.push({ peerId: member.peerId, startedAt: member.camera.startedAt });
+  }
+  return list.sort((a, b) => a.startedAt - b.startedAt);
+}
+
+function broadcastCameras(room) {
+  const message = { type: 'cameras', cameras: publicCameras(room), max: MAX_CAMERAS };
   for (const member of onlineMembers(room)) send(member.socket, message);
 }
 
@@ -486,7 +506,9 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   if (!member) return;
   clearTimeout(member.disconnectTimer);
   const hadScreen = Boolean(member.screen);
+  const hadCamera = Boolean(member.camera);
   member.screen = null;
+  member.camera = null;
   room.members.delete(peerId);
   room.reports.delete(member.clientId);
   if (member.socket) {
@@ -513,6 +535,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   }
   broadcastMusic(room);
   if (hadScreen) broadcastScreens(room);
+  if (hadCamera) broadcastCameras(room);
 }
 
 function removeFromRoom(socket, reason = 'leave') {
@@ -585,6 +608,8 @@ function joinMessage(room, member, peers, resumed, created = false) {
     music: publicMusic(room),
     screens: publicScreens(room),
     screenMax: MAX_SCREEN_SHARES,
+    cameras: publicCameras(room),
+    cameraMax: MAX_CAMERAS,
     chat: room.chat,
     ...(room.hostId === member.peerId ? { bans: publicBans(room), reports: reportCounts(room), chatMutes: chatHostMutedPeers(room) } : {})
   };
@@ -765,6 +790,8 @@ function handleJoinRoom(socket, message, check = null) {
   // The app was reopened: whatever this person was sharing before is gone.
   const lostScreen = restarted && Boolean(member.screen);
   if (lostScreen) member.screen = null;
+  const lostCamera = restarted && Boolean(member.camera);
+  if (lostCamera) member.camera = null;
   send(socket, joinMessage(room, member, peers, resumed && !restarted));
   if (!resumed || restarted) {
     for (const peer of peers) send(peer.socket, { type: 'peer-joined', id: member.peerId, peerId: member.peerId, name: member.name, muted: member.muted === true, ...(member.avatar ? { avatar: member.avatar } : {}), firstPeerId: room.members.keys().next().value });
@@ -775,6 +802,7 @@ function handleJoinRoom(socket, message, check = null) {
   broadcastRoomSettings(room);
   broadcastMusic(room);
   if (lostScreen) broadcastScreens(room);
+  if (lostCamera) broadcastCameras(room);
   musicResyncPlayer(room, member);
   console.log(`[room] join ${roomCode} ${String(member.peerId).slice(0, 12)}${resumed ? ' (resumed)' : ''}`);
 }
@@ -1268,6 +1296,68 @@ function handleScreenWatch(socket, message) {
   send(target.socket, { type: 'screen-watch', from: member.peerId, watching: message.watching });
 }
 
+// Камера. Человек включает или выключает свою камеру; само видео идёт напрямую между участниками.
+function cameraRateLimited(socket) {
+  const now = Date.now();
+  socket.cameraTimes = (socket.cameraTimes || []).filter((time) => now - time < CAMERA_RATE_WINDOW_MS);
+  if (socket.cameraTimes.length >= CAMERA_RATE_MAX) return true;
+  socket.cameraTimes.push(now);
+  return false;
+}
+
+function handleCameraStart(socket) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before turning on your camera.' });
+  const { room, member } = context;
+  if (cameraRateLimited(socket)) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  if (member.camera) return; // уже включена: повтор ничего не меняет
+  const active = Array.from(room.members.values()).filter((candidate) => candidate.camera).length;
+  if (active >= MAX_CAMERAS) {
+    send(socket, { type: 'cameras', cameras: publicCameras(room), max: MAX_CAMERAS });
+    return send(socket, { type: 'error', code: 'camera-limit', message: `Only ${MAX_CAMERAS} cameras can be on at the same time.`, params: { max: MAX_CAMERAS } });
+  }
+  member.camera = { startedAt: Date.now() };
+  console.log(`[camera] start ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastCameras(room);
+}
+
+function handleCameraStop(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (!member.camera) return;
+  member.camera = null;
+  console.log(`[camera] stop ${room.code} ${String(member.peerId).slice(0, 12)}`);
+  broadcastCameras(room);
+}
+
+// Хозяин выключает чужую камеру (человек остаётся в комнате).
+function handleCameraKick(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before moderating.' });
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return send(socket, { type: 'error', code: 'not-host', message: 'Only the room host can turn off a camera.' });
+  if (cameraRateLimited(socket)) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  const target = room.members.get(typeof message.target === 'string' ? message.target : '');
+  if (!target || target === member || !target.camera) return;
+  target.camera = null;
+  if (isOnline(target)) send(target.socket, { type: 'camera-stopped-by-host' });
+  console.log(`[camera] host-stop ${room.code} ${String(target.peerId).slice(0, 12)} by=${String(member.peerId).slice(0, 12)}`);
+  broadcastCameras(room);
+}
+
+// Зритель просит владельца камеры не слать ему картинку (или снова слать); остальное делает браузер владельца.
+function handleCameraWatch(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (typeof message.target !== 'string' || typeof message.watching !== 'boolean') return;
+  if (cameraRateLimited(socket)) return;
+  const target = room.members.get(message.target);
+  if (!target?.socket || !target.camera || target === member) return;
+  send(target.socket, { type: 'camera-watch', from: member.peerId, watching: message.watching });
+}
+
 // Ошибка в обработчике одного сообщения не должна ронять сервер и все чужие звонки: логируем и отвечаем этому клиенту.
 function reportHandlerError(socket, error) {
   console.log(`[ws] handler error ${String(error?.message || error).replace(/[\r\n]/g, ' ').slice(0, 160)}`);
@@ -1361,6 +1451,10 @@ wss.on('connection', (socket) => {
     if (message.type === 'screen-stop') return handleScreenStop(socket);
     if (message.type === 'screen-watch') return handleScreenWatch(socket, message);
     if (message.type === 'screen-kick') return handleScreenKick(socket, message);
+    if (message.type === 'camera-start') return handleCameraStart(socket);
+    if (message.type === 'camera-stop') return handleCameraStop(socket);
+    if (message.type === 'camera-watch') return handleCameraWatch(socket, message);
+    if (message.type === 'camera-kick') return handleCameraKick(socket, message);
     if (message.type === 'leave') {
       if (socket.roomCode) console.log(`[room] leave ${socket.roomCode} ${String(socket.peerId).slice(0, 12)}`);
       removeFromRoom(socket, 'leave');

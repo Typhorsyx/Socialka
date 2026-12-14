@@ -160,6 +160,16 @@ Limits and notes:
 - The Windows app has its own source picker; rebuild it (`npm run dist`) to share from it. Older installed builds can still watch.
 - Use headphones when sharing sound, otherwise the call audio can echo.
 
+## Camera
+
+Every participant can show their camera to the room (the camera button on the call bar; it is hidden where the browser has no camera access, for example on plain `http://`). **Pressing the button never turns the camera on for the room.** It opens a "get ready" sheet with a private preview ("Only you see this"), a **Front / Back** choice on phones and a camera list on computers, and a mirror switch (only changes how you see yourself). The camera goes live only after **Show me to everyone**; the safe button (Cancel) has the focus when the sheet opens. Turning it off is one tap on the call bar or on your own tile. While the camera is on, your tile has **Switch camera** (front/back or the next device, without renegotiation), **Expand** and **Turn off**. Everybody else sees tiles above the participants: tap one to enlarge it, or switch the picture off for yourself with the eye button (then the owner stops sending it to you).
+
+Rules: at most `MAX_CAMERAS` (default 6) cameras at once, the server refuses more. The host can switch off somebody's camera (**Turn off camera** in room settings). The camera turns itself off when the person leaves, when the device stops it, and on phones and in the Android app when the app goes to the background (a note is shown on return). Nothing is recorded; the picture goes peer to peer like voice and screens.
+
+How it works: the first offer of every pair has one more video transceiver for the camera (after the two screen ones), so on/off/flip is `replaceTrack` only. The server keeps the list of cameras (`cameras` messages, `camera-start/stop/watch/kick`). The upload budget (about 2.4 Mbps in total, at most 1.2 Mbps per viewer, 720p down to 240p) is split between the viewers. An older client has no camera transceiver and simply cannot show or see cameras. Logic and tests: `public/camera-core.js`, `node --test test/camera-core.test.js test/camera.test.js`.
+
+Native apps: Android needs the `CAMERA` permission (added to `AndroidManifest.xml`, the camera stays optional), iOS gets `NSCameraUsageDescription` from `ios-native/apply.py`, and the Windows app already allows `media`. Native changes need a new APK / build; the web part arrives with a normal deploy. `Permissions-Policy` now contains `camera=(self)`.
+
 ## Keeping the free Render server awake
 
 A free Render web service goes to sleep after 15 minutes without inbound traffic (HTTP requests or WebSocket messages; its own outgoing requests do not count) and needs about a minute to wake up. A call keeps it awake by itself, so only idle periods matter. No code is needed: an outside monitor requests `https://socialka.onrender.com/health` every 10 minutes (the answer is the text `ok`; `GET` and `HEAD` both work).

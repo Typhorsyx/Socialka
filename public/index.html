@@ -17,6 +17,7 @@
   <script src="/i18n.js" defer></script>
   <script src="/avatar.js" defer></script>
   <script src="/screen-core.js" defer></script>
+  <script src="/camera-core.js" defer></script>
   <script src="/hotkeys-core.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/hotkeys.js" defer></script>
@@ -24,6 +25,7 @@
   <script src="/music-fx.js" defer></script>
   <script src="/music.js" defer></script>
   <script src="/screen.js" defer></script>
+  <script src="/camera.js" defer></script>
   <script src="/chat.js" defer></script>
   <script src="/account.js" defer></script>
   <script src="/friends.js" defer></script>
@@ -147,6 +149,9 @@
           </div>
         </div>
       </section>
+      <section id="camera-stage" class="camera-stage" hidden aria-label="Cameras" data-i18n-attr="aria-label">
+        <div id="camera-tiles" class="camera-tiles"></div>
+      </section>
       <div class="section-head"><h2 class="participants-heading" data-i18n>Participants</h2><span id="participant-count" class="participant-count">1 participant</span></div>
       <div id="participants-list" class="participants-list" aria-label="Participants" data-i18n-attr="aria-label"></div>
       <details id="music-panel" class="music-panel">
@@ -204,6 +209,10 @@
           <svg class="icon-share" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13V8.5M9.6 10.8 12 8.4l2.4 2.4"/></svg>
           <svg class="icon-stop" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><rect x="9.5" y="7.5" width="5" height="5" rx="1"/></svg>
         </button>
+        <button id="camera-button" class="camera-button" type="button" aria-pressed="false" aria-label="Turn on camera" title="Turn on camera" hidden>
+          <svg class="icon-camera" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h2.5l1.4-2h8.2l1.4 2H20a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8Z"/><circle cx="12" cy="13.2" r="3.4"/></svg>
+          <svg class="icon-camera-off" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 8h2.5l1.4-2h8.2l1.4 2H20a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8Z"/><circle cx="12" cy="13.2" r="3.4"/><path d="M3 3l18 18"/></svg>
+        </button>
         <button id="mute-button" class="secondary-button call-action" type="button" aria-pressed="false">
           <svg class="icon-mic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>
           <svg class="icon-mic-off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/><path d="M4 4l16 16"/></svg>
@@ -230,6 +239,39 @@
           <button id="chat-send" class="chat-send" type="button" aria-label="Send" data-i18n-attr="aria-label">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
           </button>
+        </div>
+      </section>
+    </div>
+
+    <div id="camera-setup" class="settings-overlay" hidden>
+      <div class="settings-backdrop" data-close-camera-setup></div>
+      <section class="settings-sheet camera-setup-sheet" role="dialog" aria-modal="true" aria-labelledby="camera-setup-title">
+        <div class="settings-heading">
+          <h2 id="camera-setup-title" data-i18n>Turn on camera</h2>
+          <button id="camera-setup-close" class="settings-close" type="button" aria-label="Close" data-i18n-attr="aria-label">×</button>
+        </div>
+        <div class="settings-scroll">
+          <div id="camera-preview-frame" class="camera-preview-frame">
+            <video id="camera-preview" class="camera-preview" muted playsinline autoplay></video>
+            <div id="camera-preview-overlay" class="camera-preview-overlay">
+              <span id="camera-preview-spinner" class="camera-spinner"></span>
+              <p id="camera-preview-text" class="camera-preview-text"></p>
+            </div>
+            <span class="camera-private-chip" data-i18n>Only you see this</span>
+          </div>
+          <div id="camera-facing-row" class="mode-picker camera-facing" role="radiogroup" aria-label="Which camera" data-i18n-attr="aria-label" hidden>
+            <button class="mode-option selected" type="button" role="radio" data-camera-facing="user" aria-checked="true" data-i18n>Front camera</button>
+            <button class="mode-option" type="button" role="radio" data-camera-facing="environment" aria-checked="false" data-i18n>Back camera</button>
+          </div>
+          <label id="camera-device-row" class="camera-device-row" hidden><span data-i18n>Camera</span><select id="camera-device" aria-label="Camera" data-i18n-attr="aria-label"></select></label>
+          <label class="check-row"><input id="camera-mirror" type="checkbox" checked><span data-i18n>Mirror my picture</span></label>
+          <p class="settings-hint" data-i18n>Mirroring changes only how you see yourself. Everyone else sees the normal picture.</p>
+          <p id="camera-setup-status" class="settings-hint camera-setup-status" role="status" aria-live="polite"></p>
+          <p class="camera-warning" data-i18n>Nobody in the room sees you until you press “Show me to everyone”.</p>
+          <div class="screen-picker-actions">
+            <button id="camera-setup-cancel" class="secondary-button" type="button" data-i18n>Cancel</button>
+            <button id="camera-setup-start" class="primary-button" type="button" disabled data-i18n>Show me to everyone</button>
+          </div>
         </div>
       </section>
     </div>

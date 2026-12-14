@@ -24,8 +24,9 @@
     <h2>Without an account</h2>
     <ul>
       <li>You can join a room as a guest. Your display name, room settings, the last 100 chat messages and the titles of queued tracks live only in the server's memory while the room exists. When the room is empty they are gone.</li>
-      <li>Voice, music and shared screens travel directly between participants (peer to peer). The server does not record or store them. If a direct connection is not possible, traffic goes through a TURN relay (Cloudflare or Metered) and stays encrypted. With a direct connection, other participants of the room can technically see your IP address (this is how peer-to-peer calls work). To prevent that, turn on "Hide my IP address" in the audio settings: the call then always goes through the relay.</li>
+      <li>Voice, music, shared screens and cameras travel directly between participants (peer to peer). The server does not record or store them. If a direct connection is not possible, traffic goes through a TURN relay (Cloudflare or Metered) and stays encrypted. With a direct connection, other participants of the room can technically see your IP address (this is how peer-to-peer calls work). To prevent that, turn on "Hide my IP address" in the audio settings: the call then always goes through the relay.</li>
       <li>Music files stay on your device; only titles are shared with the room.</li>
+      <li>The camera is off by default. It starts only after you press "Show me to everyone" in the preview sheet, and the picture is sent only to the people in your room. Nothing is recorded.</li>
       <li>Your IP address is used for rate limits and, if a host removes you, to block you from that room until it closes. Server logs (Render) may contain IP addresses and short technical events, without message text.</li>
     </ul>
     <h2>With an account</h2>
@@ -48,8 +49,9 @@
     <h2>Без акаунта</h2>
     <ul>
       <li>До кімнати можна зайти гостем. Ім'я, налаштування кімнати, останні 100 повідомлень чату та назви треків у черзі живуть лише в пам'яті сервера, поки існує кімната. Коли вона порожня, усе зникає.</li>
-      <li>Голос, музика та екрани передаються напряму між учасниками (peer to peer). Сервер їх не записує і не зберігає. Якщо прямого з'єднання немає, трафік іде через TURN-ретранслятор (Cloudflare або Metered) у зашифрованому вигляді. За прямого з'єднання інші учасники кімнати технічно можуть бачити вашу IP-адресу (так працюють peer-to-peer дзвінки). Щоб цього уникнути, увімкніть «Приховати мою IP-адресу» в налаштуваннях звуку: тоді дзвінок завжди йде через ретранслятор.</li>
+      <li>Голос, музика, екрани та камери передаються напряму між учасниками (peer to peer). Сервер їх не записує і не зберігає. Якщо прямого з'єднання немає, трафік іде через TURN-ретранслятор (Cloudflare або Metered) у зашифрованому вигляді. За прямого з'єднання інші учасники кімнати технічно можуть бачити вашу IP-адресу (так працюють peer-to-peer дзвінки). Щоб цього уникнути, увімкніть «Приховати мою IP-адресу» в налаштуваннях звуку: тоді дзвінок завжди йде через ретранслятор.</li>
       <li>Музичні файли лишаються на вашому пристрої, кімнаті передаються лише назви.</li>
+      <li>Камера за замовчуванням вимкнена. Вона вмикається лише після того, як ви натиснете «Показати мене всім» у вікні попереднього перегляду, а зображення отримують тільки люди у вашій кімнаті. Нічого не записується.</li>
       <li>IP-адреса використовується для лімітів і, якщо господар видалив вас, для блокування входу в цю кімнату, доки вона існує. У журналах сервера (Render) можуть бути IP-адреси та короткі технічні події, без тексту повідомлень.</li>
     </ul>
     <h2>З акаунтом</h2>

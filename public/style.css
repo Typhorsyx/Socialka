@@ -705,3 +705,87 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
   .app-shell.in-call:not(.screen-active) .call-main > #music-panel { grid-column: 2; grid-row: 2 / span 4; }
   .app-shell.in-call:not(.screen-active) .call-bar { width: 100%; max-width: 520px; margin-left: auto; margin-right: auto; }
 }
+
+/* ---------- camera ---------- */
+.camera-stage { margin: 0 0 14px; }
+.camera-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.camera-tiles.is-single { grid-template-columns: minmax(0, 1fr); }
+.camera-tiles.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.camera-tile { margin: 0; min-width: 0; cursor: pointer; }
+.camera-frame { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: 18px; background: #07061a; }
+.camera-tiles.is-single .camera-frame { aspect-ratio: 16 / 10; max-height: 56vh; }
+.camera-video { display: block; width: 100%; height: 100%; object-fit: cover; background: #07061a; }
+.camera-frame.is-mirrored .camera-video { transform: scaleX(-1); }
+.camera-frame.is-waiting .camera-video { visibility: hidden; }
+.camera-tile.is-local .camera-frame { border-color: rgba(154, 233, 210, .35); }
+.camera-tile.is-switching .camera-video { opacity: .55; transition: opacity .2s ease; }
+.camera-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px 8px; padding: 22px 8px 6px 10px; background: linear-gradient(to top, rgba(10, 8, 30, .78), transparent); }
+.camera-who { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; font-size: 13px; font-weight: 650; }
+.camera-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.camera-live-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.camera-tile.is-local .camera-live-dot { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+.camera-stat { flex: 0 1 auto; color: var(--text-soft); font-size: 11px; white-space: nowrap; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.camera-tile:not(.is-local) .camera-stat { display: none; }
+.camera-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.camera-tool { display: inline-grid; place-items: center; min-width: 34px; height: 34px; min-height: 34px; padding: 0 5px; border: 0; border-radius: 10px; background: transparent; color: var(--text); }
+.camera-tool:hover { background: rgba(255, 255, 255, .14); }
+.camera-tool[hidden] { display: none; }
+.camera-tool:disabled { opacity: .5; }
+.camera-tool.is-stop { color: #ffd3da; }
+.camera-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px 16px 44px; background: rgba(7, 6, 26, .72); color: var(--text-soft); text-align: center; font-size: 13px; }
+.camera-overlay[hidden] { display: none; }
+.camera-overlay.is-paused { background: #0d0b2b; }
+.camera-overlay-text { margin: 0; }
+.camera-overlay-action[hidden] { display: none; }
+.camera-spinner { width: 26px; height: 26px; border: 3px solid rgba(255, 255, 255, .18); border-top-color: var(--accent); border-radius: 50%; animation: camera-spin .9s linear infinite; }
+.camera-spinner[hidden], .camera-overlay.is-paused .camera-spinner { display: none; }
+@keyframes camera-spin { to { transform: rotate(360deg); } }
+/* enlarged view inside the window */
+.camera-tile.is-expanded { position: fixed; inset: 0; z-index: 40; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #05041a; cursor: default; }
+.camera-tile.is-expanded .camera-frame { height: 100%; aspect-ratio: auto; max-height: none; border-radius: 12px; }
+.camera-tile.is-expanded .camera-video { object-fit: contain; }
+.camera-tile.is-expanded .camera-bar { padding-top: 28px; }
+.camera-tile.is-expanded .camera-stat { display: inline; }
+body.camera-expanded { overflow: hidden; }
+
+/* the camera button on the call bar */
+.camera-button { display: grid; place-items: center; padding: 0; border: 1px solid var(--line); background: var(--glass-strong); color: var(--text); }
+.camera-button[hidden], .camera-button svg[hidden] { display: none; }
+.camera-button.is-on { background: rgba(255, 130, 150, .22); border-color: rgba(255, 130, 150, .5); color: #ffd3da; }
+.camera-button:disabled { opacity: .6; }
+.call-bar.has-camera { grid-template-columns: 58px 58px repeat(2, minmax(0, 1fr)); }
+.call-bar.has-share.has-camera { grid-template-columns: 58px 58px 58px repeat(2, minmax(0, 1fr)); }
+@media (max-width: 440px) {
+  .call-bar.has-camera { grid-template-columns: 50px 50px repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .call-bar.has-share.has-camera { grid-template-columns: 50px 50px 50px repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .call-bar.has-camera button { padding: 0 6px; font-size: 14px; }
+  .call-bar.has-camera .camera-button, .call-bar.has-camera .chat-open, .call-bar.has-camera .screen-share-button { padding: 0; }
+}
+@media (max-width: 400px) {
+  .call-bar.has-camera { grid-template-columns: 46px 46px repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .call-bar.has-share.has-camera { grid-template-columns: 46px 46px 46px repeat(2, minmax(0, 1fr)); gap: 6px; }
+}
+.participant-camera { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: rgba(154, 233, 210, .16); font-size: 11px; }
+
+/* "get ready" sheet */
+.camera-setup-sheet { max-width: 560px; }
+.camera-preview-frame { position: relative; overflow: hidden; aspect-ratio: 4 / 3; max-height: 44vh; margin: 4px auto 14px; border: 1px solid var(--line); border-radius: 18px; background: #07061a; }
+.camera-preview { display: block; width: 100%; height: 100%; object-fit: cover; }
+.camera-preview-frame.is-mirrored .camera-preview { transform: scaleX(-1); }
+.camera-preview-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; background: rgba(7, 6, 26, .8); color: var(--text-soft); text-align: center; font-size: 14px; line-height: 1.45; }
+.camera-preview-overlay[hidden] { display: none; }
+.camera-preview-overlay.is-error { color: var(--warn); }
+.camera-preview-text { margin: 0; }
+.camera-private-chip { position: absolute; top: 10px; left: 10px; padding: 5px 10px; border-radius: 999px; background: rgba(10, 8, 30, .7); color: var(--text-soft); font-size: 12px; font-weight: 650; }
+.camera-facing { margin-bottom: 12px; }
+.camera-device-row { margin: 0 0 12px; }
+.camera-device-row[hidden], .camera-facing[hidden] { display: none; }
+.camera-setup-status { min-height: 0; color: var(--warn); }
+.camera-setup-status:empty { display: none; }
+.camera-warning { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass); color: var(--text-soft); font-size: 13px; line-height: 1.5; }
+
+/* wide layouts: the camera tiles stay in the first column next to the invite card and the participants */
+@media (min-width: 980px) {
+  .app-shell.in-call:not(.screen-active) .call-main > #camera-stage { grid-column: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .camera-spinner { animation: none; } .camera-tile.is-switching .camera-video { transition: none; } }

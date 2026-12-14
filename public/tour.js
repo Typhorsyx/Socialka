@@ -72,6 +72,7 @@
       { icon: '🎤', target: '#mute-button', title: 'Microphone', text: 'Turn your microphone off and on. Everyone sees a crossed-out icon next to your name when you are muted.' },
       { icon: '🎵', target: '#music-panel', title: 'Music together', text: 'Add tracks from your device to a shared queue and everyone hears them. Use headphones so the music does not leak into your microphone.' },
       { icon: '🖥️', target: '#screen-share-button', title: 'Share your screen', text: 'Show your screen or a window to the room, with computer sound if you like. Clarity suits text and slides, Smoothness suits video and games.' },
+      { icon: '📷', target: '#camera-button', title: 'Your camera', text: 'Show yourself to the room. First you get a private preview where you pick the front or back camera, and nobody sees you until you press “Show me to everyone”.' },
       { icon: '💬', target: '#chat-open', title: 'Chat', text: 'Send text messages to everyone in the room. A badge shows unread messages.' },
       { icon: '👋', target: '#leave-button', title: 'Leaving the call', text: 'Press it when you are done. If the app closes by accident, Socialka offers to return to the last room.' },
       { icon: 'bars', title: 'That is all!', text: 'Enjoy the call. You can replay this guide any time in Settings.', done: 'Got it' }
