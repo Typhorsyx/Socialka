@@ -1900,6 +1900,8 @@ function createPeerConnection(peerId) {
     }
     const { streams } = event;
     if (streams[0]) {
+      // Audio from someone who has no card yet: ask the server who is in the room.
+      if (!participants.has(peerId)) send({ type: 'peers' });
       applyPlaybackBuffer(connection);
       const audio = createRemoteAudioElement(peerId);
       audio.srcObject = streams[0];
@@ -2127,6 +2129,22 @@ async function handleSignal(message) {
     if (existingConnection?.connectionState === 'connected') return;
     if (!existingConnection) createPeerConnection(peerId);
     else retryIceRestart(peerId, existingConnection);
+  } else if (message.type === 'peers') {
+    // Safety net: add people who are in the room but have no card (a missed peer-joined), fix names.
+    let changed = false;
+    for (const peer of Array.isArray(message.peers) ? message.peers : []) {
+      const peerId = peer && (peer.id || peer.peerId);
+      if (!peerId || peerId === localPeerId) continue;
+      const known = participants.get(peerId);
+      if (!known) {
+        participants.set(peerId, { name: peer.name || t('Guest'), isLocal: false, avatar: peer.avatar || null, muted: peer.muted === true, hand: peer.hand === true, speaking: false, connectionState: 'Connecting' });
+        changed = true;
+      } else if (!known.isLocal && peer.name && known.name !== peer.name) { known.name = peer.name; changed = true; }
+    }
+    if (changed) {
+      renderParticipants();
+      for (const [peerId, connection] of peerConnections) updatePeerParticipantState(peerId, connection.connectionState);
+    }
   } else if (message.type === 'peer-avatar') {
     const person = participants.get(message.peerId);
     if (person) {
@@ -2878,3 +2896,6 @@ window.addEventListener('load', () => {
     console.warn('Service worker registration failed:', error);
   }
 });
+
+// Every 30 s ask who is in the room: a missed card (6th person "invisible") gets added within seconds.
+setInterval(() => { if (localPeerId && roomCode && document.visibilityState === 'visible') send({ type: 'peers' }); }, 30000);

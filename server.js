@@ -1097,6 +1097,16 @@ function handleChat(socket, message) {
   for (const peer of onlineMembers(room)) send(peer.socket, out);
 }
 
+// A client asks who is in the room now (a safety net: a card that was missed gets added).
+function handlePeersSync(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const peers = onlineMembers(room).filter((peer) => peer.peerId !== member.peerId)
+    .map((peer) => ({ id: peer.peerId, peerId: peer.peerId, name: peer.name, muted: peer.muted === true, hand: peer.handRaised === true, ...(peer.avatar ? { avatar: peer.avatar } : {}) }));
+  send(socket, { type: 'peers', peers });
+}
+
 function handleMusicAdd(socket, message) {
   const context = socketMember(socket);
   if (!context) return musicError(socket, 'not-in-room', 'Join a room before using music.');
@@ -1473,6 +1483,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'hand') return handleHand(socket, message);
     if (message.type === 'reaction') return handleReaction(socket, message);
     if (message.type === 'identify') return guard(socket, handleIdentify(socket, message));
+    if (message.type === 'peers') return handlePeersSync(socket);
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
