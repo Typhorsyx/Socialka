@@ -17,7 +17,11 @@ const CHAT_MAX_LENGTH_CLIENT = 500;
 const chatJump = document.getElementById('chat-jump');
 const CHAT_NEAR_BOTTOM_PX = 80;
 const CHAT_HIGHLIGHT_MS = 3500;
-const chatState = { messages: [], ids: new Set(), unreadIds: new Set(), unread: 0, previewTimer: null, newId: '', highlight: new Set(), highlightTimer: null, below: 0, forceBottom: true };
+const CHAT_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const chatContext = document.getElementById('chat-context');
+const chatContextText = document.getElementById('chat-context-text');
+const chatContextCancel = document.getElementById('chat-context-cancel');
+const chatState = { messages: [], ids: new Set(), unreadIds: new Set(), unread: 0, previewTimer: null, newId: '', highlight: new Set(), highlightTimer: null, below: 0, forceBottom: true, selectedId: '', replyId: '', editingId: '', deleteId: '' };
 
 function chatFormatTime(at) {
   try { return new Date(at).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
@@ -43,6 +47,10 @@ function chatAppendText(parent, text) {
     last = match.index + match[0].length;
   }
   if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function chatCleanReply(reply) {
+  return reply && typeof reply.id === 'string' ? { id: reply.id, name: String(reply.name || ''), text: String(reply.text || '') } : null;
 }
 
 function chatIsOpen() { return Boolean(chatOverlay) && !chatOverlay.hidden; }
@@ -80,6 +88,56 @@ function chatMakeAvatar(entry) {
   return avatar;
 }
 
+function chatReactionChips(entry) {
+  const reactions = entry.reactions || {};
+  const emojis = CHAT_REACTIONS.filter((emoji) => reactions[emoji]?.length);
+  if (!emojis.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'chat-reactions';
+  for (const emoji of emojis) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `chat-chip${reactions[emoji].includes(localPeerId) ? ' is-mine' : ''}`;
+    chip.dataset.react = emoji;
+    chip.textContent = `${emoji} ${reactions[emoji].length}`;
+    wrap.append(chip);
+  }
+  return wrap;
+}
+
+function chatIsHost() { return typeof roomSettings !== 'undefined' && Boolean(roomSettings) && roomSettings.hostId === localPeerId; }
+
+function chatActionBar(entry, mine) {
+  const bar = document.createElement('div');
+  bar.className = 'chat-actions';
+  const emojis = document.createElement('div');
+  emojis.className = 'chat-emoji-row';
+  for (const emoji of CHAT_REACTIONS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chat-emoji';
+    button.dataset.react = emoji;
+    button.textContent = emoji;
+    emojis.append(button);
+  }
+  bar.append(emojis);
+  const row = document.createElement('div');
+  row.className = 'chat-action-row';
+  const add = (action, label, danger = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `chat-action${danger ? ' is-danger' : ''}`;
+    button.dataset.action = action;
+    button.textContent = label;
+    row.append(button);
+  };
+  add('reply', t('Reply'));
+  if (mine) add('edit', t('Edit'));
+  if (mine || chatIsHost()) add('delete', chatState.deleteId === entry.id ? t('Sure?') : t('Delete'), true);
+  bar.append(row);
+  return bar;
+}
+
 function chatRender() {
   if (!chatOverlay) return;
   // Keep the reader's place: jump down only for own messages, on open, or when already at the bottom.
@@ -110,8 +168,26 @@ function chatRender() {
     const body = document.createElement('div');
     body.className = 'chat-text';
     chatAppendText(body, entry.text);
-    row.append(head, body);
+    row.append(head);
+    if (entry.replyTo) {
+      const quote = document.createElement('button');
+      quote.type = 'button';
+      quote.className = 'chat-quote';
+      quote.dataset.jump = entry.replyTo.id;
+      const quoteName = document.createElement('strong');
+      quoteName.textContent = entry.replyTo.name;
+      const quoteText = document.createElement('span');
+      quoteText.textContent = entry.replyTo.text.replace(/\s+/g, ' ');
+      quote.append(quoteName, quoteText);
+      row.append(quote);
+    }
+    row.append(body);
+    if (entry.edited) time.prepend(`${t('edited')} · `);
+    const reactions = chatReactionChips(entry);
+    if (reactions) row.append(reactions);
+    if (chatState.selectedId === entry.id) row.append(chatActionBar(entry, mine));
     chatList.append(row);
+    if (chatState.selectedId === entry.id) row.classList.add('is-selected');
     if (!firstHighlighted && chatState.highlight.has(entry.id)) firstHighlighted = row;
   }
   chatState.newId = '';
@@ -184,7 +260,7 @@ function chatAdd(entry) {
   if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string' || chatState.ids.has(entry.id)) return false;
   chatState.ids.add(entry.id);
   const known = typeof participants !== 'undefined' ? participants.get(entry.from) : null;
-  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null });
+  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null, replyTo: chatCleanReply(entry.replyTo), edited: Number(entry.edited) || 0, reactions: entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null });
   if (chatState.messages.length > 100) chatState.ids.delete(chatState.messages.shift().id);
   return true;
 }
@@ -211,6 +287,82 @@ function chatReceive(message) {
   chatRender();
 }
 
+// A message was edited or got a reaction: replace it in place (reader keeps their scroll position).
+function chatUpdate(entry) {
+  if (!entry || typeof entry.id !== 'string') return;
+  const current = chatState.messages.find((item) => item.id === entry.id);
+  if (!current) return;
+  current.text = typeof entry.text === 'string' ? entry.text : current.text;
+  current.edited = Number(entry.edited) || 0;
+  current.reactions = entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null;
+  chatRender();
+}
+
+function chatRemove(id) {
+  const index = chatState.messages.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  chatState.messages.splice(index, 1);
+  chatState.ids.delete(id);
+  chatState.unreadIds.delete(id);
+  chatState.unread = chatState.unreadIds.size;
+  if (chatState.selectedId === id) chatState.selectedId = '';
+  if (chatState.replyId === id) chatState.replyId = '';
+  if (chatState.editingId === id) { chatState.editingId = ''; chatInput.value = ''; }
+  chatUpdateContext();
+  chatRender();
+}
+
+function chatUpdateContext() {
+  if (!chatContext) return;
+  const target = chatState.messages.find((item) => item.id === (chatState.editingId || chatState.replyId));
+  chatContext.hidden = !target;
+  if (!target) return;
+  chatContextText.textContent = chatState.editingId ? t('Editing message') : `${t('Replying to {name}', { name: target.name })}: ${target.text.replace(/\s+/g, ' ')}`;
+}
+
+function chatCancelContext() {
+  const wasEditing = Boolean(chatState.editingId);
+  chatState.replyId = '';
+  chatState.editingId = '';
+  if (wasEditing) { chatInput.value = ''; chatInput.style.height = 'auto'; }
+  chatUpdateContext();
+}
+
+function chatHandleListClick(event) {
+  const target = event.target;
+  if (target.closest('a')) return;
+  const row = target.closest('.chat-message');
+  const jump = target.closest('[data-jump]');
+  if (jump) {
+    const original = chatList.querySelector(`.chat-message[data-id="${CSS.escape(jump.dataset.jump)}"]`);
+    if (original) {
+      original.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      original.classList.add('is-flash');
+      setTimeout(() => original.classList.remove('is-flash'), 1800);
+    }
+    return;
+  }
+  if (!row) return;
+  const id = row.dataset.id;
+  const emoji = target.closest('[data-react]')?.dataset.react;
+  if (emoji) { send({ type: 'chat-react', id, emoji }); return; }
+  const action = target.closest('[data-action]')?.dataset.action;
+  const entry = chatState.messages.find((item) => item.id === id);
+  if (action && entry) {
+    if (action === 'reply') { if (chatState.editingId) { chatInput.value = ''; chatInput.style.height = 'auto'; } chatState.editingId = ''; chatState.replyId = id; chatState.selectedId = ''; chatUpdateContext(); chatRender(); chatInput.focus(); }
+    else if (action === 'edit') { chatState.replyId = ''; chatState.editingId = id; chatState.selectedId = ''; chatInput.value = entry.text; chatInput.style.height = 'auto'; chatInput.style.height = `${Math.min(chatInput.scrollHeight, 110)}px`; chatUpdateContext(); chatRender(); chatInput.focus(); }
+    else if (action === 'delete') {
+      if (chatState.deleteId === id) { chatState.deleteId = ''; chatState.selectedId = ''; send({ type: 'chat-delete', id }); }
+      else { chatState.deleteId = id; chatRender(); }
+    }
+    return;
+  }
+  if (target.closest('.chat-actions')) return;
+  chatState.deleteId = '';
+  chatState.selectedId = chatState.selectedId === id ? '' : id;
+  chatRender();
+}
+
 function chatReset() {
   chatState.messages = [];
   chatState.ids = new Set();
@@ -219,14 +371,24 @@ function chatReset() {
   chatState.highlight = new Set();
   chatState.below = 0;
   chatState.forceBottom = true;
+  chatState.selectedId = chatState.replyId = chatState.editingId = chatState.deleteId = '';
+  chatUpdateContext();
   if (chatOverlay) { chatOverlay.hidden = true; chatOverlay.classList.remove('is-leaving'); chatPreview.hidden = true; chatInput.value = ''; chatRender(); }
 }
 
 function chatSubmit() {
   const text = chatInput.value.trim();
   if (!text) return;
+  if (chatState.editingId) {
+    send({ type: 'chat-edit', id: chatState.editingId, text: text.slice(0, CHAT_MAX_LENGTH_CLIENT) });
+    chatCancelContext();
+    chatInput.focus();
+    return;
+  }
   chatState.forceBottom = true;
-  send({ type: 'chat', text: text.slice(0, CHAT_MAX_LENGTH_CLIENT) });
+  send({ type: 'chat', text: text.slice(0, CHAT_MAX_LENGTH_CLIENT), ...(chatState.replyId ? { replyTo: chatState.replyId } : {}) });
+  chatState.replyId = '';
+  chatUpdateContext();
   chatInput.value = '';
   chatInput.style.height = 'auto';
   chatInput.focus();
@@ -237,9 +399,14 @@ if (chatOverlay) {
   chatPreview.addEventListener('click', chatOpen);
   chatCloseButton.addEventListener('click', chatClose);
   chatOverlay.querySelector('[data-close-chat]').addEventListener('click', chatClose);
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && chatIsOpen()) chatClose(); });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !chatIsOpen()) return;
+    if (chatState.replyId || chatState.editingId) chatCancelContext(); else chatClose();
+  });
   chatSendButton.addEventListener('click', chatSubmit);
   chatJump?.addEventListener('click', chatScrollToBottom);
+  chatList.addEventListener('click', chatHandleListClick);
+  chatContextCancel?.addEventListener('click', chatCancelContext);
   chatList.addEventListener('scroll', () => { if (chatState.below && chatNearBottom()) { chatState.below = 0; chatUpdateJump(); } }, { passive: true });
   chatInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); chatSubmit(); }

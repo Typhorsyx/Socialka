@@ -1073,13 +1073,78 @@ function handleChatMute(socket, message) {
   sendChatMutesToHost(room);
 }
 
+const CHAT_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+function cleanChatText(value) {
+  if (typeof value !== 'string') return '';
+  return Array.from(value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
+}
+
+function broadcastChat(room, payload) {
+  for (const peer of onlineMembers(room)) send(peer.socket, payload);
+}
+
+// Edit own message (text only).
+function handleChatEdit(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before chatting.' });
+  const { room, member } = context;
+  const entry = typeof message.id === 'string' ? room.chat.find((item) => item.id === message.id) : null;
+  const text = cleanChatText(message.text);
+  if (!entry || entry.from !== member.peerId || !text) return;
+  const now = Date.now();
+  const state = chatStateFor(room, member.clientId);
+  if (state.hostMuted) return send(socket, { type: 'error', code: 'chat-host-muted', message: 'The host turned off your chat.' });
+  if (state.mutedUntil > now) return chatMutedError(socket, state, now);
+  state.times = state.times.filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (state.times.length >= CHAT_RATE_MAX) return chatViolation(socket, member, state, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
+  state.times.push(now);
+  if (text === entry.text) return;
+  entry.text = text;
+  entry.edited = now;
+  broadcastChat(room, { type: 'chat-update', message: entry });
+}
+
+// Delete own message; the host can delete anyone's.
+function handleChatDelete(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const index = typeof message.id === 'string' ? room.chat.findIndex((item) => item.id === message.id) : -1;
+  if (index < 0) return;
+  if (room.chat[index].from !== member.peerId && room.hostId !== member.peerId) return;
+  const [removed] = room.chat.splice(index, 1);
+  broadcastChat(room, { type: 'chat-delete', id: removed.id });
+}
+
+// Toggle a reaction (one of a fixed set) on a message.
+function handleChatReact(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const entry = typeof message.id === 'string' ? room.chat.find((item) => item.id === message.id) : null;
+  if (!entry || !CHAT_REACTIONS.includes(message.emoji)) return;
+  const now = Date.now();
+  const state = chatStateFor(room, member.clientId);
+  state.reactTimes = (state.reactTimes || []).filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (state.reactTimes.length >= 12) return;
+  state.reactTimes.push(now);
+  entry.reactions = entry.reactions || {};
+  const people = entry.reactions[message.emoji] || [];
+  const at = people.indexOf(member.peerId);
+  if (at >= 0) people.splice(at, 1); else people.push(member.peerId);
+  if (people.length) entry.reactions[message.emoji] = people; else delete entry.reactions[message.emoji];
+  if (!Object.keys(entry.reactions).length) delete entry.reactions;
+  broadcastChat(room, { type: 'chat-update', message: entry });
+}
+
 // Stage 9: room chat. Text only, kept in memory (last messages) while the room is alive.
 function handleChat(socket, message) {
   const context = socketMember(socket);
   if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before chatting.' });
   const { room, member } = context;
   if (typeof message.text !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Message must be text.' });
-  const text = Array.from(message.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
+  const text = cleanChatText(message.text);
   if (!text) return;
   const now = Date.now();
   const state = chatStateFor(room, member.clientId);
@@ -1091,6 +1156,9 @@ function handleChat(socket, message) {
   state.times.push(now);
   state.last = { text, at: now };
   const entry = { id: randomUUID(), from: member.peerId, name: member.name, text, at: now };
+  // Reply: keep a short snapshot of the original so the quote survives if it is deleted later.
+  const original = typeof message.replyTo === 'string' ? room.chat.find((item) => item.id === message.replyTo) : null;
+  if (original) entry.replyTo = { id: original.id, name: original.name, text: Array.from(original.text).slice(0, 80).join('') };
   room.chat.push(entry);
   if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
   const out = { type: 'chat', message: entry };
@@ -1486,6 +1554,9 @@ wss.on('connection', (socket) => {
     if (message.type === 'peers') return handlePeersSync(socket);
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);
+    if (message.type === 'chat-edit') return handleChatEdit(socket, message);
+    if (message.type === 'chat-delete') return handleChatDelete(socket, message);
+    if (message.type === 'chat-react') return handleChatReact(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
     if (message.type === 'music-cmd') return handleMusicCmd(socket, message);
     if (message.type === 'music-control-mode') return handleMusicControlMode(socket, message);

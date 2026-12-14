@@ -317,6 +317,26 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .chat-jump { position: absolute; left: 0; right: 0; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 62px); z-index: 2; width: max-content; margin: 0 auto; min-height: 0; padding: 7px 14px; border: 1px solid rgba(169, 155, 255, .5); border-radius: 999px; background: rgba(60, 52, 130, .96); color: var(--text); font-size: 13px; font-weight: 700; box-shadow: 0 8px 24px rgba(8, 6, 30, .5); animation: rise .2s ease both; }
 .chat-jump[hidden] { display: none; }
 
+/* reply quote, reactions, action bar, compose context */
+.chat-message { cursor: pointer; }
+.chat-message.is-selected { border-color: rgba(255, 255, 255, .3); }
+.chat-message.is-flash { border-color: rgba(255, 217, 142, .8); background: rgba(255, 217, 142, .22); transition: none; }
+.chat-quote { display: grid; width: 100%; min-height: 0; gap: 1px; margin: 0 0 5px; padding: 4px 10px; border: 0; border-left: 3px solid var(--accent-2); border-radius: 6px; background: rgba(255, 255, 255, .08); color: var(--text); text-align: left; }
+.chat-quote strong { overflow: hidden; color: var(--accent-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-quote span { overflow: hidden; color: var(--text-soft); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.chat-chip { min-height: 0; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 13px; font-weight: 700; }
+.chat-chip.is-mine { border-color: rgba(169, 155, 255, .7); background: rgba(169, 155, 255, .25); }
+.chat-actions { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.chat-emoji-row, .chat-action-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-emoji { min-height: 0; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .08); font-size: 19px; }
+.chat-action { min-height: 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text); font-size: 13px; font-weight: 650; }
+.chat-action.is-danger { color: #ff9fae; border-color: rgba(255, 159, 174, .4); }
+.chat-context { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 6px 6px 6px 12px; border-left: 3px solid var(--accent-2); border-radius: 8px; background: rgba(255, 255, 255, .08); }
+.chat-context[hidden] { display: none; }
+.chat-context span { flex: 1; min-width: 0; overflow: hidden; color: var(--text-soft); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-context button { flex: 0 0 30px; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 20px; }
+
 /* scrollbars in the app's style (instead of the bright default ones) */
 * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .24) transparent; }
 @supports not (scrollbar-color: auto) {

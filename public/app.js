@@ -2175,6 +2175,10 @@ async function handleSignal(message) {
     updateMediaSessionMetadata();
   } else if (message.type === 'chat') {
     chatReceive(message);
+  } else if (message.type === 'chat-update') {
+    chatUpdate(message.message);
+  } else if (message.type === 'chat-delete') {
+    chatRemove(message.id);
   } else if (message.type === 'music') {
     musicApplyRoomMusic(message.music);
   } else if (message.type === 'music-state') {
