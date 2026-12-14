@@ -661,3 +661,15 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
 @media (prefers-reduced-motion: reduce) { .tour, .tour-blocker, .tour-spot, .tour-card, .tour-dots i { transition: none; } .tour-spot::after, .tour-eq i, .tour.is-on .tour-card { animation: none; } .tour-eq i { transform: scaleY(.7); } }
 .tour-buttons button:focus { outline: none; }
 .tour-buttons button:focus-visible, .tour-x:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Call bar: short labels never break in the middle of a word; on narrow phones the side buttons shrink and the mic icon is hidden so the text fits */
+.call-bar button { overflow-wrap: break-word; word-break: normal; hyphens: none; }
+@media (max-width: 400px) {
+  .call-bar { grid-template-columns: 46px repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .call-bar.has-share { grid-template-columns: 46px 46px repeat(2, minmax(0, 1fr)); }
+  .call-bar button { font-size: 14px; }
+  .call-bar .call-action { gap: 6px; padding: 0 4px; }
+  .call-bar .call-action svg { width: 18px; height: 18px; }
+}
+@media (max-width: 380px) { .call-bar #mute-button svg { display: none !important; } }
+@media (max-width: 340px) { .call-bar button { font-size: 13px; } }
