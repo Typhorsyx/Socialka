@@ -816,3 +816,50 @@ body.camera-expanded { overflow: hidden; }
 .participant-hand { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: rgba(255, 217, 142, .18); font-size: 11px; }
 .participant-card.has-hand { box-shadow: inset 0 0 0 1px rgba(255, 217, 142, .35); }
 .check-row[hidden] { display: none; }
+
+/* ---------- reactions: picker above the bar and emoji floating over the screen ---------- */
+.reaction-picker { position: absolute; left: 8px; bottom: calc(100% - 12px); z-index: 5; width: min(360px, calc(100vw - 32px)); padding: 8px; border: 1px solid var(--line); border-radius: 18px; background: rgb(33, 29, 78); box-shadow: 0 14px 40px rgba(0, 0, 0, .45); animation: more-menu-in .14s ease-out; }
+.reaction-picker[hidden] { display: none; }
+.reaction-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.call-bar .reaction-grid > button { display: grid; place-items: center; min-height: 46px; padding: 0; border: 0; border-radius: 12px; background: transparent; font-size: 26px; line-height: 1; }
+.call-bar .reaction-grid > button:hover, .call-bar .reaction-grid > button:focus-visible { background: rgba(255, 255, 255, .1); }
+.call-bar .reaction-grid > button:active { transform: scale(.92); }
+.react-button { display: grid; place-items: center; border: 1px solid var(--line); background: var(--glass-strong); color: var(--text); }
+.react-button[aria-expanded="true"] { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .3); }
+
+.reaction-layer { position: fixed; inset: 0; z-index: 40; overflow: hidden; pointer-events: none; }
+.reaction-float { position: absolute; left: var(--x, 50%); bottom: calc(110px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: center; gap: 3px; margin-left: -28px; animation: reaction-rise 3.6s ease-out forwards; will-change: transform, opacity; }
+.reaction-emoji { display: block; font-size: 42px; line-height: 1; transform-origin: 50% 70%; }
+.reaction-name { max-width: 120px; padding: 2px 9px; overflow: hidden; border-radius: 999px; background: rgba(23, 20, 58, .72); color: var(--text); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+@keyframes reaction-rise {
+  0% { opacity: 0; transform: translate(0, 0) scale(.5); }
+  10% { opacity: 1; transform: translate(0, -30px) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--drift, 0), -48vh) scale(1); }
+}
+/* each emoji moves in its own way */
+.reaction-emoji[data-anim="pulse"] { animation: re-pulse .8s ease-in-out infinite; }
+.reaction-emoji[data-anim="shake"] { animation: re-shake .5s ease-in-out infinite; }
+.reaction-emoji[data-anim="bounce"] { animation: re-bounce .7s ease-in-out infinite; }
+.reaction-emoji[data-anim="pop"] { animation: re-pop 1s ease-out infinite; }
+.reaction-emoji[data-anim="spin"] { animation: re-spin 1.6s ease-in-out infinite; }
+.reaction-emoji[data-anim="sway"] { animation: re-sway 1.6s ease-in-out infinite; }
+.reaction-emoji[data-anim="clap"] { animation: re-clap .38s ease-in-out infinite; }
+.reaction-emoji[data-anim="wave"] { animation: re-wave .7s ease-in-out infinite; transform-origin: 70% 85%; }
+.reaction-emoji[data-anim="flicker"] { animation: re-flicker .6s ease-in-out infinite; transform-origin: 50% 90%; }
+.reaction-emoji[data-anim="twinkle"] { animation: re-twinkle 1s ease-in-out infinite; }
+@keyframes re-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+@keyframes re-shake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes re-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes re-pop { 0% { transform: scale(.8); } 30% { transform: scale(1.35); } 60%, 100% { transform: scale(1); } }
+@keyframes re-spin { 0% { transform: rotate(-10deg) scale(1); } 50% { transform: rotate(10deg) scale(1.2); } 100% { transform: rotate(-10deg) scale(1); } }
+@keyframes re-sway { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes re-clap { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.18, .88); } }
+@keyframes re-wave { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(18deg); } }
+@keyframes re-flicker { 0%, 100% { transform: scale(1, 1) skewX(0); opacity: 1; } 35% { transform: scale(.95, 1.14) skewX(-4deg); } 70% { transform: scale(1.04, .94) skewX(4deg); opacity: .88; } }
+@keyframes re-twinkle { 0%, 100% { transform: scale(.85) rotate(0); opacity: .75; } 50% { transform: scale(1.2) rotate(20deg); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .reaction-float { animation: reaction-fade 2.6s ease-out forwards; }
+  .reaction-emoji { animation: none !important; }
+  @keyframes reaction-fade { 0% { opacity: 0; } 15%, 75% { opacity: 1; } 100% { opacity: 0; } }
+}

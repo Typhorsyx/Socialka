@@ -3,14 +3,14 @@
 'use strict';
 
 // Порядок кнопок одинаков и в меню «Ещё», и на панели, если кнопку закрепили.
-const MORE_ITEMS = ['hand', 'screen', 'camera'];
-// Закрепить на панели можно руку и показ экрана. Камера всегда в меню.
-const MORE_PINNABLE = ['hand', 'screen'];
-const MORE_PIN_KEYS = { hand: 'socialka-pin-hand', screen: 'socialka-pin-screen' };
+const MORE_ITEMS = ['react', 'hand', 'screen', 'camera'];
+// Закрепить на панели можно реакции, руку и показ экрана. Камера всегда в меню.
+const MORE_PINNABLE = ['react', 'hand', 'screen'];
+const MORE_PIN_KEYS = { react: 'socialka-pin-react', hand: 'socialka-pin-hand', screen: 'socialka-pin-screen' };
 
 // Выбор человека из хранилища. По умолчанию ничего не закреплено, всё лежит в «Ещё».
 function morePinsFromStorage(read) {
-  const pins = { hand: false, screen: false };
+  const pins = { react: false, hand: false, screen: false };
   for (const id of MORE_PINNABLE) {
     try { pins[id] = read(MORE_PIN_KEYS[id]) === '1'; } catch { pins[id] = false; }
   }

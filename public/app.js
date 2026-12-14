@@ -2141,6 +2141,8 @@ async function handleSignal(message) {
       if (mutedPeer.muted) mutedPeer.speaking = false;
       renderParticipants();
     }
+  } else if (message.type === 'peer-reaction') {
+    if (typeof reactionApplyPeer === 'function') reactionApplyPeer(message.peerId, message.emoji);
   } else if (message.type === 'peer-hand') {
     if (typeof handApplyPeer === 'function') handApplyPeer(message.peerId, message.raised === true);
   } else if (message.type === 'room-settings') {

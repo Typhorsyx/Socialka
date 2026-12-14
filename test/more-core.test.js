@@ -6,14 +6,18 @@ const { MORE_ITEMS, MORE_PINNABLE, MORE_PIN_KEYS, morePinsFromStorage, morePlace
 
 test('по умолчанию всё лежит в меню «Ещё»', () => {
   const pins = morePinsFromStorage(() => null);
-  assert.deepStrictEqual(pins, { hand: false, screen: false });
-  assert.deepStrictEqual(morePlaceItems(pins), { bar: [], menu: ['hand', 'screen', 'camera'] });
+  assert.deepStrictEqual(pins, { react: false, hand: false, screen: false });
+  assert.deepStrictEqual(morePlaceItems(pins), { bar: [], menu: ['react', 'hand', 'screen', 'camera'] });
+});
+
+test('реакции тоже можно закрепить', () => {
+  assert.deepStrictEqual(morePlaceItems({ react: true, hand: false, screen: false }), { bar: ['react'], menu: ['hand', 'screen', 'camera'] });
 });
 
 test('закреплённые кнопки уходят на панель, порядок сохраняется', () => {
-  assert.deepStrictEqual(morePlaceItems({ hand: true, screen: false }), { bar: ['hand'], menu: ['screen', 'camera'] });
-  assert.deepStrictEqual(morePlaceItems({ hand: false, screen: true }), { bar: ['screen'], menu: ['hand', 'camera'] });
-  assert.deepStrictEqual(morePlaceItems({ hand: true, screen: true }), { bar: ['hand', 'screen'], menu: ['camera'] });
+  assert.deepStrictEqual(morePlaceItems({ hand: true, screen: false }), { bar: ['hand'], menu: ['react', 'screen', 'camera'] });
+  assert.deepStrictEqual(morePlaceItems({ hand: false, screen: true }), { bar: ['screen'], menu: ['react', 'hand', 'camera'] });
+  assert.deepStrictEqual(morePlaceItems({ hand: true, screen: true }), { bar: ['hand', 'screen'], menu: ['react', 'camera'] });
 });
 
 test('камера не закрепляется ни при каких данных', () => {
@@ -24,15 +28,15 @@ test('камера не закрепляется ни при каких данн
 });
 
 test('чтение из хранилища: только «1» считается включённым, ошибки хранилища не ломают', () => {
-  const store = { [MORE_PIN_KEYS.hand]: '1', [MORE_PIN_KEYS.screen]: '0' };
-  assert.deepStrictEqual(morePinsFromStorage((key) => store[key] ?? null), { hand: true, screen: false });
-  assert.deepStrictEqual(morePinsFromStorage(() => 'true'), { hand: false, screen: false });
-  assert.deepStrictEqual(morePinsFromStorage(() => { throw new Error('denied'); }), { hand: false, screen: false });
+  const store = { [MORE_PIN_KEYS.hand]: '1', [MORE_PIN_KEYS.screen]: '0', [MORE_PIN_KEYS.react]: '1' };
+  assert.deepStrictEqual(morePinsFromStorage((key) => store[key] ?? null), { react: true, hand: true, screen: false });
+  assert.deepStrictEqual(morePinsFromStorage(() => 'true'), { react: false, hand: false, screen: false });
+  assert.deepStrictEqual(morePinsFromStorage(() => { throw new Error('denied'); }), { react: false, hand: false, screen: false });
 });
 
 test('morePlaceItems переживает пустые и странные значения', () => {
-  assert.deepStrictEqual(morePlaceItems(null), { bar: [], menu: ['hand', 'screen', 'camera'] });
-  assert.deepStrictEqual(morePlaceItems({ hand: 'yes' }), { bar: [], menu: ['hand', 'screen', 'camera'] });
+  assert.deepStrictEqual(morePlaceItems(null), { bar: [], menu: ['react', 'hand', 'screen', 'camera'] });
+  assert.deepStrictEqual(morePlaceItems({ hand: 'yes' }), { bar: [], menu: ['react', 'hand', 'screen', 'camera'] });
 });
 
 test('стрелки по кругу, Home и End, чужие клавиши и пустое меню', () => {

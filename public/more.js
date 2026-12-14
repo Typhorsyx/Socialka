@@ -12,8 +12,8 @@
   const menu = $('#more-menu');
   if (!callScreen || !pinnedSlot || !wrap || !moreButton || !menu) return;
 
-  const buttons = { hand: $('#hand-button'), screen: $('#screen-share-button'), camera: $('#camera-button') };
-  const pinInputs = { hand: $('#pin-hand'), screen: $('#pin-screen') };
+  const buttons = { react: $('#react-button'), hand: $('#hand-button'), screen: $('#screen-share-button'), camera: $('#camera-button') };
+  const pinInputs = { react: $('#pin-react'), hand: $('#pin-hand'), screen: $('#pin-screen') };
   const pinScreenRow = $('#pin-screen-row');
   const readStorage = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const writeStorage = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ } };

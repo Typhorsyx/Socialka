@@ -10,6 +10,7 @@ const { setupAppLinks } = require('./applinks');
 const { createIceProvider } = require('./ice');
 const { getClientIp } = require('./clientip');
 const { createRateBucket } = require('./ratelimit');
+const { reactionIsAllowed } = require('./public/reactions-core.js');
 const { createSecurityHeaders, isOriginAllowed, parseAllowedOrigins } = require('./security');
 
 const MAX_ROOM_SIZE = 8;
@@ -60,6 +61,8 @@ const WS_RATE_MAX_DROPS = Number(process.env.WS_RATE_MAX_DROPS) || 200;
 // «кто сейчас показывает экран» и пересылает просьбу зрителя «не присылай мне картинку» (screen-watch).
 // Показывать экран может каждый; одновременно в комнате не больше MAX_SCREEN_SHARES показов (у каждого показа своя нагрузка на сеть).
 const MAX_SCREEN_SHARES = Math.max(1, Math.floor(Number(process.env.MAX_SCREEN_SHARES)) || 4);
+const REACTION_RATE_WINDOW_MS = 5000;
+const REACTION_RATE_MAX = 8;
 const HAND_RATE_WINDOW_MS = 10000;
 const HAND_RATE_MAX = 10;
 const SCREEN_RATE_WINDOW_MS = 10000;
@@ -877,6 +880,18 @@ function handleMute(socket, message) {
   for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-muted', peerId: member.peerId, muted: member.muted });
 }
 
+// Реакция-эмодзи: сервер пропускает только значки из общего списка и пересылает остальным, ничего не храня.
+function handleReaction(socket, message) {
+  const context = socketMember(socket);
+  if (!context || !reactionIsAllowed(message.emoji)) return;
+  const { room, member } = context;
+  const now = Date.now();
+  socket.reactionTimes = (socket.reactionTimes || []).filter((time) => now - time < REACTION_RATE_WINDOW_MS);
+  if (socket.reactionTimes.length >= REACTION_RATE_MAX) return send(socket, { type: 'error', code: 'rate-limit', message: 'Too many messages. Slow down.' });
+  socket.reactionTimes.push(now);
+  for (const peer of onlineMembers(room)) if (peer.peerId !== member.peerId) send(peer.socket, { type: 'peer-reaction', peerId: member.peerId, emoji: message.emoji });
+}
+
 // Поднятая рука: просто флажок участника, остальным уходит peer-hand. Частые переключения режем, чтобы не засыпать комнату уведомлениями.
 function handleHand(socket, message) {
   const context = socketMember(socket);
@@ -1456,6 +1471,7 @@ wss.on('connection', (socket) => {
     if (message.type === 'report') return handleReport(socket, message);
     if (message.type === 'mute') return handleMute(socket, message);
     if (message.type === 'hand') return handleHand(socket, message);
+    if (message.type === 'reaction') return handleReaction(socket, message);
     if (message.type === 'identify') return guard(socket, handleIdentify(socket, message));
     if (message.type === 'chat') return handleChat(socket, message);
     if (message.type === 'chat-mute') return handleChatMute(socket, message);

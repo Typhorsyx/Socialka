@@ -594,9 +594,14 @@ const I18N_DICTIONARY = {
     'Share screen button on the call bar': 'Кнопка показу екрана на панелі',
     'By default these buttons are in the “More” menu. The camera button always stays there.': 'За замовчуванням ці кнопки лежать у меню «Ще». Кнопка камери завжди залишається там.',
     'The “More” menu': 'Меню «Ще»',
-    'Three dots hide the extra buttons so the bar stays calm: raise hand, share screen and camera. Tap them to open the menu.': 'Три крапки ховають додаткові кнопки, щоб панель лишалась спокійною: підняти руку, показ екрана і камера. Натисніть їх, щоб відкрити меню.',
+    'Three dots hide the extra buttons so the bar stays calm: reactions, raise hand, share screen and camera. Tap them to open the menu.': 'Три крапки ховають додаткові кнопки, щоб панель лишалась спокійною: реакції, підняти руку, показ екрана і камера. Натисніть їх, щоб відкрити меню.',
     'Raise your hand': 'Підніміть руку',
-    'Let the room know you want to speak. Everyone sees a hand next to your name. Press it again to lower it. You can move this button to the bar in Settings.': 'Дайте кімнаті знати, що хочете говорити. Усі бачать руку біля вашого імені. Натисніть ще раз, щоб опустити. Цю кнопку можна винести на панель у налаштуваннях.'
+    'Let the room know you want to speak. Everyone sees a hand next to your name. Press it again to lower it. You can move this button to the bar in Settings.': 'Дайте кімнаті знати, що хочете говорити. Усі бачать руку біля вашого імені. Натисніть ще раз, щоб опустити. Цю кнопку можна винести на панель у налаштуваннях.',
+    'Reactions': 'Реакції',
+    'Reactions button on the call bar': 'Кнопка реакцій на панелі',
+    'Show reactions from other people': 'Показувати реакції інших людей',
+    'Send a quick emoji without writing in chat. It floats up on everyone’s screen for a few seconds.': 'Надішліть швидку емодзі без написання в чат. Вона на кілька секунд спливає на екрані в усіх.',
+    'Show yourself to the room. First you get a private preview where you pick the front or back camera, and nobody sees you until you press “Show me to everyone”.': 'Покажіть себе кімнаті. Спершу ви бачите приватний попередній перегляд, де обираєте фронтальну або основну камеру, і ніхто вас не бачить, доки ви не натиснете «Показати мене всім».'
   }
 };
 
