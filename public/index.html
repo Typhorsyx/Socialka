@@ -32,6 +32,7 @@
   <script src="/reactions.js" defer></script>
   <script src="/more.js" defer></script>
   <script src="/chat.js" defer></script>
+  <script src="/chat-hotkey.js" defer></script>
   <script src="/account.js" defer></script>
   <script src="/friends.js" defer></script>
   <script src="/push.js" defer></script>
@@ -257,8 +258,16 @@
         </div>
         <div id="chat-list" class="chat-list" aria-live="polite"></div>
         <button id="chat-jump" class="chat-jump" type="button" hidden>↓</button>
+        <form id="chat-poll-form" class="chat-poll-form" hidden onsubmit="return false">
+          <input id="chat-poll-question" type="text" maxlength="200" placeholder="Poll question" aria-label="Poll question" data-i18n-attr="placeholder,aria-label" autocomplete="off">
+          <div id="chat-poll-options" class="chat-poll-options"></div>
+          <button id="chat-poll-add" class="chat-poll-add" type="button" data-i18n>Add option</button>
+          <label class="check-row"><input id="chat-poll-multi" type="checkbox"><span data-i18n>Several answers allowed</span></label>
+          <div class="chat-poll-buttons"><button id="chat-poll-cancel" class="secondary-button" type="button" data-i18n>Cancel</button><button id="chat-poll-create" type="button" data-i18n>Create poll</button></div>
+        </form>
         <div id="chat-context" class="chat-context" hidden><span id="chat-context-text"></span><button id="chat-context-cancel" type="button" aria-label="Cancel" data-i18n-attr="aria-label">×</button></div>
         <div class="chat-compose">
+          <button id="chat-poll-open" class="chat-poll-open" type="button" aria-label="Poll" data-i18n-attr="aria-label">📊</button>
           <textarea id="chat-input" class="chat-input" rows="1" placeholder="Write a message" aria-label="Message" data-i18n-attr="placeholder,aria-label"></textarea>
           <button id="chat-send" class="chat-send" type="button" aria-label="Send" data-i18n-attr="aria-label">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -409,6 +418,13 @@
               <span class="hotkey-label" data-i18n>Push-to-talk key</span>
               <div class="hotkey-controls">
                 <button id="ptt-key-button" class="hotkey-button" type="button"></button>
+              </div>
+            </div>
+            <div id="chat-key-row" class="hotkey-row">
+              <span class="hotkey-label" data-i18n>Open chat key</span>
+              <div class="hotkey-controls">
+                <button id="chat-key-button" class="hotkey-button" type="button"></button>
+                <button id="chat-key-reset" class="hotkey-reset" type="button" data-i18n>Reset</button>
               </div>
             </div>
             <p id="hotkeys-hint" class="settings-hint" data-i18n>Push-to-talk works while the Socialka window is active. In push-to-talk mode the microphone is off until you hold the key.</p>

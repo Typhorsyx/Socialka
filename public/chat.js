@@ -53,6 +53,11 @@ function chatCleanReply(reply) {
   return reply && typeof reply.id === 'string' ? { id: reply.id, name: String(reply.name || ''), text: String(reply.text || '') } : null;
 }
 
+function chatCleanPoll(poll) {
+  if (!poll || !Array.isArray(poll.options)) return null;
+  return { multi: poll.multi === true, options: poll.options.map((option) => ({ text: String(option?.text || ''), votes: Array.isArray(option?.votes) ? option.votes : [] })) };
+}
+
 function chatIsOpen() { return Boolean(chatOverlay) && !chatOverlay.hidden; }
 
 function chatNearBottom() {
@@ -86,6 +91,37 @@ function chatMakeAvatar(entry) {
   if (window.SocialkaAvatar) window.SocialkaAvatar.fillSrc(avatar, src, entry.name);
   else avatar.textContent = (Array.from(entry.name.trim())[0] || '?').toUpperCase();
   return avatar;
+}
+
+function chatPollBlock(entry) {
+  const poll = entry.poll;
+  const total = new Set(poll.options.flatMap((option) => option.votes)).size;
+  const block = document.createElement('div');
+  block.className = 'chat-poll';
+  poll.options.forEach((option, index) => {
+    const mineVote = option.votes.includes(localPeerId);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `chat-poll-option${mineVote ? ' is-mine' : ''}`;
+    button.dataset.vote = String(index);
+    const percent = total ? Math.round((option.votes.length / total) * 100) : 0;
+    const fill = document.createElement('span');
+    fill.className = 'chat-poll-fill';
+    fill.style.width = `${percent}%`;
+    const label = document.createElement('span');
+    label.className = 'chat-poll-label';
+    label.textContent = `${mineVote ? '✓ ' : ''}${option.text}`;
+    const count = document.createElement('span');
+    count.className = 'chat-poll-count';
+    count.textContent = String(option.votes.length);
+    button.append(fill, label, count);
+    block.append(button);
+  });
+  const info = document.createElement('small');
+  info.className = 'chat-poll-info';
+  info.textContent = `${t('{n} votes', { n: total })}${poll.multi ? ` · ${t('Several answers allowed')}` : ''}`;
+  block.append(info);
+  return block;
 }
 
 function chatReactionChips(entry) {
@@ -132,7 +168,7 @@ function chatActionBar(entry, mine) {
     row.append(button);
   };
   add('reply', t('Reply'));
-  if (mine) add('edit', t('Edit'));
+  if (mine && !entry.poll) add('edit', t('Edit'));
   if (mine || chatIsHost()) add('delete', chatState.deleteId === entry.id ? t('Sure?') : t('Delete'), true);
   bar.append(row);
   return bar;
@@ -181,7 +217,9 @@ function chatRender() {
       quote.append(quoteName, quoteText);
       row.append(quote);
     }
+    if (entry.poll) body.classList.add('chat-poll-title');
     row.append(body);
+    if (entry.poll) row.append(chatPollBlock(entry));
     if (entry.edited) time.prepend(`${t('edited')} · `);
     const reactions = chatReactionChips(entry);
     if (reactions) row.append(reactions);
@@ -260,7 +298,7 @@ function chatAdd(entry) {
   if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string' || chatState.ids.has(entry.id)) return false;
   chatState.ids.add(entry.id);
   const known = typeof participants !== 'undefined' ? participants.get(entry.from) : null;
-  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null, replyTo: chatCleanReply(entry.replyTo), edited: Number(entry.edited) || 0, reactions: entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null });
+  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null, replyTo: chatCleanReply(entry.replyTo), edited: Number(entry.edited) || 0, reactions: entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null, poll: chatCleanPoll(entry.poll) });
   if (chatState.messages.length > 100) chatState.ids.delete(chatState.messages.shift().id);
   return true;
 }
@@ -295,6 +333,7 @@ function chatUpdate(entry) {
   current.text = typeof entry.text === 'string' ? entry.text : current.text;
   current.edited = Number(entry.edited) || 0;
   current.reactions = entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null;
+  if (current.poll) current.poll = chatCleanPoll(entry.poll);
   chatRender();
 }
 
@@ -344,6 +383,8 @@ function chatHandleListClick(event) {
   }
   if (!row) return;
   const id = row.dataset.id;
+  const vote = target.closest('[data-vote]');
+  if (vote) { send({ type: 'chat-vote', id, option: Number(vote.dataset.vote) }); return; }
   const emoji = target.closest('[data-react]')?.dataset.react;
   if (emoji) { send({ type: 'chat-react', id, emoji }); return; }
   const action = target.closest('[data-action]')?.dataset.action;
@@ -394,6 +435,54 @@ function chatSubmit() {
   chatInput.focus();
 }
 
+// Poll creation form: question, 2-6 options, "several answers" switch.
+function chatInitPollForm() {
+  const form = document.getElementById('chat-poll-form');
+  if (!form) return;
+  const question = document.getElementById('chat-poll-question');
+  const optionsBox = document.getElementById('chat-poll-options');
+  const addButton = document.getElementById('chat-poll-add');
+  const multi = document.getElementById('chat-poll-multi');
+  const inputs = [];
+  for (let index = 0; index < 6; index += 1) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 80;
+    input.autocomplete = 'off';
+    input.placeholder = t('Option {n}', { n: index + 1 });
+    input.setAttribute('aria-label', input.placeholder);
+    input.hidden = index >= 2;
+    inputs.push(input);
+    optionsBox.append(input);
+  }
+  const reset = () => {
+    question.value = '';
+    multi.checked = false;
+    inputs.forEach((input, index) => { input.value = ''; input.hidden = index >= 2; });
+    addButton.hidden = false;
+  };
+  const close = () => { form.hidden = true; reset(); };
+  document.getElementById('chat-poll-open').addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) { chatCancelContext(); question.focus(); }
+  });
+  addButton.addEventListener('click', () => {
+    const next = inputs.find((input) => input.hidden);
+    if (next) { next.hidden = false; next.focus(); }
+    addButton.hidden = !inputs.some((input) => input.hidden);
+  });
+  document.getElementById('chat-poll-cancel').addEventListener('click', close);
+  document.getElementById('chat-poll-create').addEventListener('click', () => {
+    const options = inputs.map((input) => input.value.trim()).filter(Boolean);
+    if (!question.value.trim() || options.length < 2) { (question.value.trim() ? inputs.find((input) => !input.hidden && !input.value.trim()) : question)?.focus(); return; }
+    chatState.forceBottom = true;
+    send({ type: 'chat-poll', question: question.value.trim(), options, multi: multi.checked });
+    close();
+  });
+  // Leaving the call or closing the chat discards a half-filled form.
+  new MutationObserver(() => { if (chatOverlay.hidden) close(); }).observe(chatOverlay, { attributes: true, attributeFilter: ['hidden'] });
+}
+
 if (chatOverlay) {
   chatOpenButton.addEventListener('click', chatOpen);
   chatPreview.addEventListener('click', chatOpen);
@@ -422,5 +511,6 @@ if (chatOverlay) {
   // The call bar button (and previews) only make sense inside a call.
   const callScreen = document.getElementById('call-screen');
   if (callScreen) new MutationObserver(() => { if (callScreen.hidden) chatReset(); }).observe(callScreen, { attributes: true, attributeFilter: ['hidden'] });
+  chatInitPollForm();
   chatRender();
 }

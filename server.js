@@ -1074,6 +1074,9 @@ function handleChatMute(socket, message) {
 }
 
 const CHAT_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const POLL_MAX_OPTIONS = 6;
+const POLL_QUESTION_MAX = 200;
+const POLL_OPTION_MAX = 80;
 
 function cleanChatText(value) {
   if (typeof value !== 'string') return '';
@@ -1091,7 +1094,7 @@ function handleChatEdit(socket, message) {
   const { room, member } = context;
   const entry = typeof message.id === 'string' ? room.chat.find((item) => item.id === message.id) : null;
   const text = cleanChatText(message.text);
-  if (!entry || entry.from !== member.peerId || !text) return;
+  if (!entry || entry.poll || entry.from !== member.peerId || !text) return;
   const now = Date.now();
   const state = chatStateFor(room, member.clientId);
   if (state.hostMuted) return send(socket, { type: 'error', code: 'chat-host-muted', message: 'The host turned off your chat.' });
@@ -1135,6 +1138,47 @@ function handleChatReact(socket, message) {
   if (at >= 0) people.splice(at, 1); else people.push(member.peerId);
   if (people.length) entry.reactions[message.emoji] = people; else delete entry.reactions[message.emoji];
   if (!Object.keys(entry.reactions).length) delete entry.reactions;
+  broadcastChat(room, { type: 'chat-update', message: entry });
+}
+
+// A poll is a chat message with a question and 2-6 options; everyone in the room can vote.
+function handleChatPoll(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return send(socket, { type: 'error', code: 'not-in-room', message: 'Join a room before chatting.' });
+  const { room, member } = context;
+  const question = Array.from(cleanChatText(message.question)).slice(0, POLL_QUESTION_MAX).join('').trim();
+  const rawOptions = Array.isArray(message.options) ? message.options.slice(0, POLL_MAX_OPTIONS) : [];
+  const options = rawOptions.map((option) => Array.from(cleanChatText(option)).slice(0, POLL_OPTION_MAX).join('').trim()).filter(Boolean);
+  if (!question || options.length < 2) return send(socket, { type: 'error', code: 'invalid-input', message: 'A poll needs a question and at least two options.' });
+  const now = Date.now();
+  const state = chatStateFor(room, member.clientId);
+  if (state.hostMuted) return send(socket, { type: 'error', code: 'chat-host-muted', message: 'The host turned off your chat.' });
+  if (state.mutedUntil > now) return chatMutedError(socket, state, now);
+  state.times = state.times.filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (state.times.length >= CHAT_RATE_MAX) return chatViolation(socket, member, state, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
+  state.times.push(now);
+  const entry = { id: randomUUID(), from: member.peerId, name: member.name, text: question, at: now, poll: { multi: message.multi === true, options: options.map((text) => ({ text, votes: [] })) } };
+  room.chat.push(entry);
+  if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
+  broadcastChat(room, { type: 'chat', message: entry });
+}
+
+function handleChatVote(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const entry = typeof message.id === 'string' ? room.chat.find((item) => item.id === message.id) : null;
+  if (!entry?.poll || !Number.isInteger(message.option) || message.option < 0 || message.option >= entry.poll.options.length) return;
+  const now = Date.now();
+  const state = chatStateFor(room, member.clientId);
+  state.reactTimes = (state.reactTimes || []).filter((time) => now - time < CHAT_RATE_WINDOW_MS);
+  if (state.reactTimes.length >= 12) return;
+  state.reactTimes.push(now);
+  const chosen = entry.poll.options[message.option];
+  const had = chosen.votes.includes(member.peerId);
+  if (!entry.poll.multi) for (const option of entry.poll.options) option.votes = option.votes.filter((id) => id !== member.peerId);
+  if (had) chosen.votes = chosen.votes.filter((id) => id !== member.peerId);
+  else if (!chosen.votes.includes(member.peerId)) chosen.votes.push(member.peerId);
   broadcastChat(room, { type: 'chat-update', message: entry });
 }
 
@@ -1557,6 +1601,8 @@ wss.on('connection', (socket) => {
     if (message.type === 'chat-edit') return handleChatEdit(socket, message);
     if (message.type === 'chat-delete') return handleChatDelete(socket, message);
     if (message.type === 'chat-react') return handleChatReact(socket, message);
+    if (message.type === 'chat-poll') return handleChatPoll(socket, message);
+    if (message.type === 'chat-vote') return handleChatVote(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
     if (message.type === 'music-cmd') return handleMusicCmd(socket, message);
     if (message.type === 'music-control-mode') return handleMusicControlMode(socket, message);
