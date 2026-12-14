@@ -110,6 +110,7 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
   const nickLimiter = createLimiter(12, 60000, now);
   const desktopLimiter = createLimiter(10, 60000, now);
   const avatarLimiter = createLimiter(8, 60000, now);
+  const avatarUploadIpLimiter = createLimiter(30, 60000, now);
   const avatarReadLimiter = createLimiter(600, 60000, now);
   const deleteLimiter = createLimiter(3, 60000, now);
   const avatarCache = new Map(); // uid -> { at, bytes, cachedAt }; сервер один, поэтому кэш безопасен, плюс срок жизни 10 минут
@@ -259,8 +260,8 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
     const router = express.Router();
     router.use(express.json({ limit: '2kb' }));
     router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-    const wrap = (handler) => async (req, res) => {
-      try { await handler(req, res); }
+    const wrap = (handler) => async (req, res, next) => {
+      try { await handler(req, res, next); }
       catch (error) {
         if (error instanceof AccountError) return res.status(error.status).json({ error: error.code, message: error.message });
         console.log(`[account] error ${String(error.message).replace(/[\r\n]/g, ' ').slice(0, 160)}`);
@@ -289,8 +290,14 @@ function createAccounts({ auth, db, messaging = null, webConfig, now = Date.now,
       res.json({ token: await desktopToken(user) });
     }));
     // Аватарка. PUT принимает сам JPEG (не JSON), поэтому свой разборщик тела с лимитом 40 КБ.
-    router.put('/avatar', express.raw({ type: 'image/jpeg', limit: AVATAR_MAX_BYTES }), express.raw({ type: 'image/gif', limit: GIF_MAX_INPUT_BYTES }), wrap(async (req, res) => {
-      const user = await authenticate(req);
+    // Сначала лимит по IP и проверка токена, и только потом читаем тело: иначе аноним мог бы заливать до 8 МБ за запрос.
+    const avatarGate = wrap(async (req, _res, next) => {
+      if (!avatarUploadIpLimiter(clientIp(req))) throw new AccountError(429, 'rate-limit', 'Too many requests. Wait a minute.');
+      req.account = await authenticate(req);
+      next();
+    });
+    router.put('/avatar', avatarGate, express.raw({ type: 'image/jpeg', limit: AVATAR_MAX_BYTES }), express.raw({ type: 'image/gif', limit: GIF_MAX_INPUT_BYTES }), wrap(async (req, res) => {
+      const user = req.account;
       if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AccountError(400, 'avatar-invalid', 'This image cannot be used as a photo.');
       res.json(await setAvatar(user, req.body));
     }));
