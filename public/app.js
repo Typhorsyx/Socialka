@@ -28,10 +28,17 @@ const AUDIO_MODES = {
 // STUN always; TURN (relay) servers come from the server (/api/ice) when it has TURN keys configured.
 let ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 let iceServersReady = null;
+let iceRelayAvailable = false; // the server has TURN keys, so relay-only calls can work
+let hideIp = false;
+try { hideIp = localStorage.getItem('socialka-hide-ip') === '1'; } catch { /* Storage is optional. */ }
 function refreshIceServers() {
   iceServersReady = fetch('/api/ice', { cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))
-    .then((data) => { if (Array.isArray(data?.iceServers) && data.iceServers.length) ICE_SERVERS = data.iceServers; })
+    .then((data) => {
+      if (Array.isArray(data?.iceServers) && data.iceServers.length) ICE_SERVERS = data.iceServers;
+      iceRelayAvailable = data?.relay === true;
+      updateHideIpUI();
+    })
     .catch(() => { /* Keep the STUN-only fallback. */ });
   return iceServersReady;
 }
@@ -1813,7 +1820,8 @@ function retryIceRestart(peerId, connection) {
 
 function createPeerConnection(peerId) {
   if (peerConnections.has(peerId)) return peerConnections.get(peerId);
-  const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  // "Hide my IP": only relay candidates, so other participants see the relay server's address instead of this device's.
+  const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS, ...(hideIp && iceRelayAvailable ? { iceTransportPolicy: 'relay' } : {}) });
   peerConnections.set(peerId, connection);
   createRemoteAudioElement(peerId);
   // The microphone must be added with addTrack: only such transceivers are matched with an incoming offer.
@@ -1872,6 +1880,20 @@ function createPeerConnection(peerId) {
   logPc(`peer=${String(peerId).slice(0, 12)} created connectionState=${connection.connectionState} iceConnectionState=${connection.iceConnectionState} signalingState=${connection.signalingState}`);
   return connection;
 }
+
+function updateHideIpUI() {
+  const row = document.querySelector('#hide-ip-setting');
+  const box = document.querySelector('#hide-ip');
+  if (!row || !box) return;
+  row.hidden = !iceRelayAvailable;
+  box.checked = hideIp;
+}
+
+document.querySelector('#hide-ip')?.addEventListener('change', (event) => {
+  hideIp = event.target.checked;
+  try { localStorage.setItem('socialka-hide-ip', hideIp ? '1' : '0'); } catch { /* Storage is optional. */ }
+  logPc(`hide ip ${hideIp ? 'on' : 'off'}`);
+});
 
 function supportsPlaybackBuffer(connection = null) {
   try {

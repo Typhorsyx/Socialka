@@ -204,7 +204,7 @@ test('friend request to an online person: no push while visible, push after mini
   const b = await connect('b');
   await a.say({ type: 'friend-request', uid: 'b' });
   assert.strictEqual(calls.notify.length, 0);
-  await b.say({ type: 'friend-decline', uid: 'a' });
+  await a.say({ type: 'friend-cancel', uid: 'b' });
   await b.say({ type: 'visibility', visible: false });
   await a.say({ type: 'friend-request', uid: 'b' });
   assert.deepStrictEqual(calls.notify.map((call) => [call.uid, call.kind]), [['b', 'friend-request']]);

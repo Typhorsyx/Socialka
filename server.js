@@ -18,7 +18,9 @@ const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_COOLDOWN_MS = 30000;
 const PASSWORD_MIN_LENGTH = 4;
 // Лимит на всю комнату: переподключение его не обнуляет.
-const ROOM_PASSWORD_FAIL_LIMIT = 20;
+// Неверные пароли считаем отдельно по IP, чтобы один человек не мог закрыть комнату для остальных; общий потолок защищает от перебора с многих адресов.
+const ROOM_PASSWORD_FAIL_PER_IP = 10;
+const ROOM_PASSWORD_FAIL_LIMIT = 60;
 const ROOM_PASSWORD_FAIL_WINDOW_MS = 5 * 60 * 1000;
 // Самые большие сообщения: SDP в комнате и токен Firebase в аккаунте.
 const ROOM_MAX_PAYLOAD = 64 * 1024;
@@ -44,6 +46,8 @@ const CHAT_MUTE_MS = 60000;
 const CHAT_DUPLICATE_WINDOW_MS = 10000;
 // Удалённых хозяином запоминаем на время жизни комнаты; жалоб не больше 5 в минуту с одного соединения.
 const ROOM_BANS_MAX = 50;
+// Бан по IP живёт недолго: за одним мобильным IP (CGNAT) сидят многие. По clientId и аккаунту бан держится, пока жива комната.
+const IP_BAN_MS = 10 * 60 * 1000;
 const REPORT_RATE_WINDOW_MS = 60000;
 const REPORT_RATE_MAX = 5;
 // Один человек не может занять всю общую очередь музыки.
@@ -463,7 +467,7 @@ function sendBansToHost(room) {
 
 function isBanned(room, clientId, ip, uid = null) {
   for (const ban of room.bans.values()) {
-    if (ban.clientId === clientId || (ban.ip && ban.ip === ip) || (uid && ban.uid === uid)) return true;
+    if (ban.clientId === clientId || (ban.ip && ban.ip === ip && Date.now() - ban.at < IP_BAN_MS) || (uid && ban.uid === uid)) return true;
   }
   return false;
 }
@@ -699,8 +703,9 @@ function handleJoinRoom(socket, message, check = null) {
     if (room.password) {
       if (Date.now() < socket.passwordBlockedUntil) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords. Wait 30 seconds before trying again.' });
       const password = typeof message.password === 'string' ? message.password.trim() : '';
-      room.passwordFailures = room.passwordFailures.filter((time) => Date.now() - time < ROOM_PASSWORD_FAIL_WINDOW_MS);
-      if (password && room.passwordFailures.length >= ROOM_PASSWORD_FAIL_LIMIT) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords for this room. Try again in a few minutes.' });
+      room.passwordFailures = room.passwordFailures.filter((entry) => Date.now() - entry.at < ROOM_PASSWORD_FAIL_WINDOW_MS);
+      const ipFailures = room.passwordFailures.filter((entry) => entry.ip === socket.remoteIp).length;
+      if (password && (ipFailures >= ROOM_PASSWORD_FAIL_PER_IP || room.passwordFailures.length >= ROOM_PASSWORD_FAIL_LIMIT)) return send(socket, { type: 'error', code: 'password-cooldown', message: 'Too many incorrect passwords for this room. Try again in a few minutes.' });
       let passwordOk = false;
       if (password) {
         // Хеш считается асинхронно: просим обёртку проверить пароль и вызвать нас ещё раз (все проверки выше пройдут заново).
@@ -708,7 +713,7 @@ function handleJoinRoom(socket, message, check = null) {
         passwordOk = check.ok;
       }
       if (!passwordOk) {
-        if (password) room.passwordFailures.push(Date.now());
+        if (password) room.passwordFailures.push({ at: Date.now(), ip: socket.remoteIp || '' });
         socket.failedPasswordAttempts += 1;
         if (socket.failedPasswordAttempts >= PASSWORD_ATTEMPT_LIMIT) socket.passwordBlockedUntil = Date.now() + PASSWORD_COOLDOWN_MS;
         return send(socket, { type: 'error', code: password ? 'wrong-password' : 'password-required', message: password ? 'Wrong password.' : 'This room requires a password.' });

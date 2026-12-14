@@ -8,6 +8,8 @@ const { createLimiter } = require('./accounts');
 
 const MAX_FRIENDSHIPS = 200;
 const NICK_CACHE_MS = 60000;
+const MAX_INCOMING_PENDING = 50; // сколько неотвеченных заявок может висеть у одного человека
+const DECLINE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // после отказа повторная заявка тому же человеку молча не доходит неделю
 const INVITE_TTL_MS = 10 * 60 * 1000; // приглашение живёт 10 минут
 const INVITE_COOLDOWN_MS = 20000; // одному и тому же другу не чаще раза в 20 секунд
 const INVITE_MAX_PER_MINUTE = 10; // всего приглашений в минуту от одного человека
@@ -81,6 +83,7 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
     const ids = new Set();
     for (const { row, other, nick, avatar } of entries) {
       if (!nick) continue;
+      if (row.status === 'declined') continue;
       if (row.status === 'accepted') { friends.push({ uid: other, nick, avatar, online: isOnline(other) }); ids.add(other); }
       else if (row.from === uid) outgoing.push({ uid: other, nick, avatar });
       else incoming.push({ uid: other, nick, avatar });
@@ -114,7 +117,7 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
     let relation = 'none';
     if (pair.exists) {
       const row = pair.data();
-      relation = row.status === 'accepted' ? 'friend' : row.from === uid ? 'pending-out' : 'pending-in';
+      relation = row.status === 'declined' ? (row.from === uid ? 'pending-out' : 'none') : row.status === 'accepted' ? 'friend' : row.from === uid ? 'pending-out' : 'pending-in';
     }
     return [{ uid: targetUid, nick, avatar, relation }];
   }
@@ -124,21 +127,29 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
     if (target === uid) throw new HubError('self');
     if (!(await nickOf(target))) throw new HubError('user-not-found');
     const mine = await db.collection('friendships').where('users', 'array-contains', uid).get();
-    if (mine.docs.length >= MAX_FRIENDSHIPS) throw new HubError('friends-limit');
+    if (mine.docs.filter((doc) => doc.data().status !== 'declined').length >= MAX_FRIENDSHIPS) throw new HubError('friends-limit');
     let result = 'sent';
+    let silent = false;
     await db.runTransaction(async (tx) => {
       result = 'sent';
+      silent = false;
       const ref = db.collection('friendships').doc(pairId(uid, target));
       const snap = await tx.get(ref);
-      if (!snap.exists) {
+      const row = snap.exists ? snap.data() : null;
+      // Отказ запоминаем (status declined), чтобы отклонённый не мог слать заявки снова и снова; тому, кто отказал, писать можно всегда.
+      const coolingDown = row?.status === 'declined' && row.from === uid && now() - (row.declinedAt || 0) < DECLINE_COOLDOWN_MS;
+      if (coolingDown) { silent = true; return; }
+      if (!row || row.status === 'declined') {
+        const incoming = await db.collection('friendships').where('users', 'array-contains', target).get();
+        if (incoming.docs.filter((doc) => doc.data().status === 'pending' && doc.data().from !== target).length >= MAX_INCOMING_PENDING) { result = 'exists'; silent = true; return; }
         tx.set(ref, { users: [uid, target].sort(), status: 'pending', from: uid, createdAt: now() });
       } else {
-        const row = snap.data();
         if (row.status === 'pending' && row.from === target) { tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }); result = 'accepted'; }
         else result = row.status === 'accepted' ? 'friend' : 'exists';
       }
     });
     await Promise.all([pushState(uid), pushState(target)]);
+    if (silent) return result;
     if (result === 'sent') pushTo(target, 'friend-request', uid);
     else if (result === 'accepted') pushTo(target, 'friend-accepted', uid);
     return result;
@@ -160,7 +171,7 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
     await change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'accepted', acceptedAt: now() }, { merge: true }));
     pushTo(from, 'friend-accepted', uid);
   };
-  const decline = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.delete(ref));
+  const decline = (uid, from) => change(uid, from, (row) => row.status === 'pending' && row.from === from, (tx, ref) => tx.set(ref, { status: 'declined', declinedAt: now() }, { merge: true }));
   const cancel = (uid, target) => change(uid, target, (row) => row.status === 'pending' && row.from === uid, (tx, ref) => tx.delete(ref));
   const remove = async (uid, other) => {
     await change(uid, other, (row) => row.status === 'accepted', (tx, ref) => tx.delete(ref));

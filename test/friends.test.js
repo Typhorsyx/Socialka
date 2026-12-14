@@ -116,9 +116,12 @@ test('decline, cancel, mutual request auto-accepts, limits', async () => {
   await a.say({ type: 'friend-request', uid: 'c' });
   await a.say({ type: 'friend-cancel', uid: 'c' });
   assert.deepStrictEqual(c.last('friends').incoming, []);
+  // После отказа повторная заявка от того же человека молча не доходит (неделю), а тот, кто отказал, может написать сам.
   await a.say({ type: 'friend-request', uid: 'b' });
+  assert.deepStrictEqual(b.last('friends').incoming, []);
   await b.say({ type: 'friend-request', uid: 'a' });
-  assert.strictEqual(b.last('friend-result').result, 'accepted');
+  await a.say({ type: 'friend-request', uid: 'b' });
+  assert.strictEqual(a.last('friend-result').result, 'accepted');
   assert.strictEqual(a.last('friends').friends.length, 1);
   await a.say({ type: 'friend-request', uid: 'a' });
   assert.strictEqual(a.last('error').code, 'self');
@@ -178,4 +181,14 @@ test('bye: друзья видят «офлайн» сразу, повторны
   // и снова онлайн после нового соединения
   await connect('b');
   assert.deepStrictEqual(a.last('presence'), { type: 'presence', uid: 'b', online: true });
+});
+
+test('declined request is not re-sent for a week and does not ping the target', async () => {
+  const { connect } = setup();
+  const a = await connect('a'); const b = await connect('b');
+  await a.say({ type: 'friend-request', uid: 'b' });
+  await b.say({ type: 'friend-decline', uid: 'a' });
+  for (let i = 0; i < 3; i += 1) await a.say({ type: 'friend-request', uid: 'b' });
+  assert.deepStrictEqual(b.last('friends').incoming, []);
+  assert.deepStrictEqual(a.last('friends').outgoing, []);
 });

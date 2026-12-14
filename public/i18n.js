@@ -392,6 +392,8 @@ const I18N_DICTIONARY = {
     'Stable': 'Стабільно',
     // server messages
     'Room not found.': 'Кімнату не знайдено.',
+    'Hide my IP address from other people': 'Приховати мою IP-адресу від інших',
+    'Your voice goes through a relay server, so other participants cannot see your IP. Adds a little delay. Applies from the next call.': 'Голос іде через сервер-ретранслятор, тож інші учасники не бачать вашу IP-адресу. Додає невелику затримку. Діє з наступного дзвінка.',
     'The room was closed because the server restarted. Create or join a room again.': 'Кімнату закрито, бо сервер перезапустився. Створіть кімнату або увійдіть знову.',
     'This room is locked. Nobody new can join right now.': 'Кімната закрита. Нові учасники зараз не можуть зайти.',
     'This room is full (maximum {max} people).': 'Кімната заповнена (максимум {max}).',

@@ -52,7 +52,7 @@ test('server limits', async (t) => {
     ws.close();
     return reply;
   };
-  for (let i = 0; i < 20; i += 1) assert.strictEqual((await guess(`bad${i}`)).code, 'wrong-password');
+  for (let i = 0; i < 10; i += 1) assert.strictEqual((await guess(`bad${i}`)).code, 'wrong-password');
   assert.strictEqual((await guess('secret1')).code, 'password-cooldown');
 
   // комната: больше 64 КБ закрывает только это соединение (код 1009)
