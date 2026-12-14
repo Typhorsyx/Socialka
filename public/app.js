@@ -2174,6 +2174,12 @@ async function handleSignal(message) {
     showRoomToast(errorMessage);
     const returningTo = returningRoom;
     if (message.code === 'room-not-found' || message.code === 'banned') forgetLastRoom();
+    // The server restarted (a deploy or a nap) and lost the room while we were in it: leave the dead call screen.
+    if (message.code === 'room-not-found' && localPeerId) {
+      await finishCall(false);
+      joinStatus.textContent = t('The room was closed because the server restarted. Create or join a room again.');
+      return;
+    }
     if (!localPeerId) await finishCall(false);
     if (returningTo) handleReturnError(message.code, returningTo);
   }

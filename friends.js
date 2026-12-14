@@ -264,6 +264,7 @@ function createFriendHub({ db, accounts, rooms = null, push = null, now = Date.n
         const profile = await accounts.getProfile(user);
         if (!profile.nick) throw new HubError('profile-incomplete');
         uid = user.uid;
+        socket.authed = true;
         profileCache.set(uid, { nick: profile.nick, avatar: profile.avatar || null, at: now() });
         const first = !isOnline(uid);
         if (!sockets.has(uid)) sockets.set(uid, new Set());

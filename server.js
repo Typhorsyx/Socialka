@@ -313,7 +313,7 @@ setupAppLinks(app);
 const iceProvider = createIceProvider();
 const iceHits = new Map();
 // Логины TURN живут 6 часов, клиент обновляет их раз в 30 минут; чужой сайт получить их через браузер посетителя не может (проверка Origin).
-const ICE_PER_MIN = 12;
+const ICE_PER_MIN = 60; // запас: за одним мобильным IP (CGNAT) сидят многие, а TURN нужен именно им
 app.get('/api/ice', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!isOriginAllowed(req.headers.origin, req.headers.host, ALLOWED_ORIGINS) || String(req.headers['sec-fetch-site'] || '') === 'cross-site') {
@@ -384,8 +384,15 @@ accountWss.on('connection', (socket) => {
   socket.on('pong', () => { socket.isAlive = true; });
   // Без этого обработчика ошибка кадра (например, слишком большое сообщение) роняет весь сервер.
   socket.on('error', (error) => console.log(`[account-ws] error ${error.message.slice(0, 120)}`));
+  // Лимит сообщений на соединение (как у комнат) и таймаут: сокет, который не прислал auth, не занимает место вечно.
+  const bucket = createRateBucket({ burst: 60, perSecond: 10, maxDrops: 100 });
+  socket.prependListener('message', () => { if (bucket.take() === 'close') socket.close(1008, 'Too many messages'); });
+  const authTimer = setTimeout(() => { if (!socket.authed) socket.close(4008, 'Auth timeout'); }, ACCOUNT_AUTH_TIMEOUT_MS);
+  authTimer.unref?.();
+  socket.once('close', () => clearTimeout(authTimer));
   friendHub.handleConnection(socket);
 });
+const ACCOUNT_AUTH_TIMEOUT_MS = Number(process.env.ACCOUNT_AUTH_TIMEOUT_MS) || 15000;
 const connectionsByIp = new Map();
 let totalConnections = 0;
 let lastLimitLogAt = 0;

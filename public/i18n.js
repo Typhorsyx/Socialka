@@ -392,6 +392,7 @@ const I18N_DICTIONARY = {
     'Stable': 'Стабільно',
     // server messages
     'Room not found.': 'Кімнату не знайдено.',
+    'The room was closed because the server restarted. Create or join a room again.': 'Кімнату закрито, бо сервер перезапустився. Створіть кімнату або увійдіть знову.',
     'This room is locked. Nobody new can join right now.': 'Кімната закрита. Нові учасники зараз не можуть зайти.',
     'This room is full (maximum {max} people).': 'Кімната заповнена (максимум {max}).',
     'Too many incorrect passwords. Wait 30 seconds before trying again.': 'Забагато невірних паролів. Зачекайте 30 секунд і спробуйте знову.',

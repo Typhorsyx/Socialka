@@ -21,7 +21,7 @@ test('/api/ice checks Origin and limits requests', async (t) => {
   assert.strictEqual(await get({ 'x-forwarded-for': '10.9.0.1', origin: 'https://evil.example' }), 403);
   assert.strictEqual(await get({ 'x-forwarded-for': '10.9.0.1', 'sec-fetch-site': 'cross-site' }), 403);
   let last = 200;
-  for (let i = 0; i < 14; i += 1) last = await get({ 'x-forwarded-for': '10.9.0.2' });
+  for (let i = 0; i < 62; i += 1) last = await get({ 'x-forwarded-for': '10.9.0.2' });
   assert.strictEqual(last, 429);
   assert.strictEqual(await get({ 'x-forwarded-for': '10.9.0.3' }), 200);
 });
