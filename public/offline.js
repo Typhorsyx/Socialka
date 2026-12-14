@@ -2,7 +2,6 @@
 (function () {
   const dict = {
     uk: ['Підключення…', 'Сервер прокидається або немає зʼєднання. Ця сторінка сама відкриє застосунок.', 'Повторити', 'Автоперевірка кожні 4 с'],
-    ru: ['Подключение…', 'Сервер просыпается или нет соединения. Эта страница сама откроет приложение.', 'Повторить', 'Автопроверка каждые 4 с'],
     en: ['Connecting…', 'The server is waking up or there is no connection. This page will open the app by itself.', 'Retry', 'Checking automatically every 4 s']
   };
   const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();

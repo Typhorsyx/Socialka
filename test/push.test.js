@@ -62,9 +62,9 @@ test('register: only real-looking tokens, one token belongs to one account, lang
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].lang, 'en');
   // на телефоне вошёл другой человек: токен переходит к нему и у прежнего пропадает
-  await push.register('u2', TOKEN_A, 'ru');
+  await push.register('u2', TOKEN_A, 'uk');
   assert.strictEqual((await push.tokensOf('u1')).length, 0);
-  assert.strictEqual((await push.tokensOf('u2'))[0].lang, 'ru');
+  assert.strictEqual((await push.tokensOf('u2'))[0].lang, 'uk');
   // в базе нет сырого токена в имени документа
   assert.ok(![...db.data.keys()].some((key) => key.includes(TOKEN_A)));
 });
@@ -94,11 +94,11 @@ test('unregister removes the token only for its owner', async () => {
 test('notify sends a localized message without secrets and with the right channel and ttl', async () => {
   const { push, sent } = pushSetup();
   await push.register('u1', TOKEN_A, 'uk');
-  await push.register('u1', TOKEN_B, 'ru');
+  await push.register('u1', TOKEN_B, 'en');
   assert.strictEqual(await push.notify('u1', 'invite', { nick: 'Anna', from: 'a' }), 2);
   const byToken = Object.fromEntries(sent.map((message) => [message.token, message]));
   assert.strictEqual(byToken[TOKEN_A].notification.body, 'Anna запрошує вас до кімнати');
-  assert.strictEqual(byToken[TOKEN_B].notification.body, 'Anna приглашает вас в комнату');
+  assert.strictEqual(byToken[TOKEN_B].notification.body, 'Anna invited you to a voice room');
   const message = byToken[TOKEN_A];
   assert.strictEqual(message.notification.title, 'Socialka');
   assert.deepStrictEqual(message.data, { type: 'invite' });
@@ -111,8 +111,7 @@ test('notify sends a localized message without secrets and with the right channe
 test('notify texts for every kind and language', async () => {
   for (const [lang, expected] of [
     ['en', ['Anna wants to add you as a friend', 'You are now friends with Anna', 'Anna invited you to a voice room']],
-    ['uk', ['Anna хоче додати вас у друзі', 'Тепер ви друзі з Anna', 'Anna запрошує вас до кімнати']],
-    ['ru', ['Anna хочет добавить вас в друзья', 'Теперь вы друзья с Anna', 'Anna приглашает вас в комнату']]
+    ['uk', ['Anna хоче додати вас у друзі', 'Тепер ви друзі з Anna', 'Anna запрошує вас до кімнати']]
   ]) {
     const { push, sent } = pushSetup();
     await push.register('u1', TOKEN_A, lang);

@@ -120,13 +120,13 @@ test('player and interface are wired to the effect', () => {
   assert.deepStrictEqual(Array.from(select.matchAll(/option value="(\w+)"/g), (m) => m[1]), fx.MUSIC_FX_IDS);
 });
 
-test('every effect label is translated to Ukrainian and Russian', () => {
+test('every effect label is translated to Ukrainian', () => {
   const i18n = read('public/i18n.js');
   const html = read('public/index.html');
   const select = html.match(/<select id="music-fx"[\s\S]*?<\/select>/)[0];
   const labels = ['Sound effect', 'Sound effect (only for you)', ...Array.from(select.matchAll(/data-i18n>([^<]+)</g), (m) => m[1])];
   for (const label of labels) {
     const count = i18n.split(`    '${label}': '`).length - 1;
-    assert.strictEqual(count, 2, `"${label}" needs exactly one uk and one ru translation`);
+    assert.strictEqual(count, 1, `"${label}" needs exactly one uk translation`);
   }
 });

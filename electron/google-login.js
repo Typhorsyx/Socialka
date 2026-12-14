@@ -10,12 +10,11 @@
 const http = require('http');
 const { randomBytes, timingSafeEqual } = require('crypto');
 
-const LANGS = new Set(['uk', 'en', 'ru']);
+const LANGS = new Set(['uk', 'en']);
 const MAX_BODY = 8192;
 
 const DONE_TEXT = {
   uk: { title: 'Готово', text: 'Вхід виконано. Це вікно можна закрити й повернутися до Socialka.' },
-  ru: { title: 'Готово', text: 'Вход выполнен. Это окно можно закрыть и вернуться в Socialka.' },
   en: { title: 'Done', text: 'You are signed in. You can close this tab and return to Socialka.' },
 };
 

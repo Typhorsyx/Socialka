@@ -23,7 +23,6 @@ const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch:
 
 const TEXTS = {
   uk: { open: 'Відкрити Socialka', mute: 'Вимкнути мікрофон', unmute: 'Увімкнути мікрофон', closeToTray: 'Закриття вікна згортає в трей', startMinimized: 'Запускати згорнутим у трей', autoLaunch: 'Запускати разом з Windows', quit: 'Вийти', micOff: 'Мікрофон вимкнено', micOn: 'Мікрофон увімкнено', hint: 'Socialka працює в треї. Вийти можна через меню іконки.' },
-  ru: { open: 'Открыть Socialka', mute: 'Выключить микрофон', unmute: 'Включить микрофон', closeToTray: 'Закрытие окна сворачивает в трей', startMinimized: 'Запускать свёрнутым в трей', autoLaunch: 'Запускать вместе с Windows', quit: 'Выйти', micOff: 'Микрофон выключен', micOn: 'Микрофон включён', hint: 'Socialka работает в трее. Выйти можно через меню значка.' },
   en: { open: 'Open Socialka', mute: 'Mute microphone', unmute: 'Unmute microphone', closeToTray: 'Closing the window minimizes to tray', startMinimized: 'Start minimized to tray', autoLaunch: 'Start with Windows', quit: 'Quit', micOff: 'Microphone muted', micOn: 'Microphone on', hint: 'Socialka keeps running in the tray. Quit from the tray icon menu.' },
 };
 

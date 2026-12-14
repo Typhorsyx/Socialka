@@ -43,7 +43,7 @@ During calls, Socialka requests a screen wake lock where the browser supports it
 
 ## Interface and languages
 
-The app is available in Ukrainian, English and Russian. The language is chosen automatically from the browser, can be changed from the header (UA / EN / RU) or in Settings, and is remembered on the device. All texts live in `public/i18n.js` (the English text is the key). To add a language, add a dictionary there and its code to `I18N_LANGUAGES` and the header select.
+The app is available in Ukrainian and English. The language is chosen automatically from the browser (English if it is neither), can be changed from the header (UA / EN) or in Settings, and is remembered on the device. All texts live in `public/i18n.js` (the English text is the key). To add a language, add a dictionary there and its code to `I18N_LANGUAGES` and the header select.
 
 **Settings** (gear in the header, in the lobby and in a call): language, sound quality (Voice / High quality), microphone, speaker, playback buffer, room settings and participants (only in a call), and an Advanced section with connection details and the connection log. The call screen itself only has the room, invite, participants, music, and the Mute / Leave buttons.
 
@@ -196,7 +196,7 @@ Every slider kind has its own look (`rng-voice`, `rng-music`, `rng-level`, `rng-
 
 ## Delete account and privacy policy
 
-**Account → Delete account** removes the profile, nickname, photo, friendships (friends' lists update at once), push tokens and the Firebase sign-in (`DELETE /api/account` with `{"confirm":"delete"}`, 3 per minute). The order is Firestore first, Firebase Auth last, so a failure in the middle can simply be retried. The privacy policy (English, Ukrainian, Russian) is the static page `public/privacy.html`, linked from the account sheet; update its date when the data handling changes.
+**Account → Delete account** removes the profile, nickname, photo, friendships (friends' lists update at once), push tokens and the Firebase sign-in (`DELETE /api/account` with `{"confirm":"delete"}`, 3 per minute). The order is Firestore first, Firebase Auth last, so a failure in the middle can simply be retried. The privacy policy (English, Ukrainian) is the static page `public/privacy.html`, linked from the account sheet; update its date when the data handling changes.
 
 ## Animated avatars (GIF)
 

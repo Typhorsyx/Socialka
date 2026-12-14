@@ -31,15 +31,15 @@ function begin(options = {}) {
 const TOKEN = 't'.repeat(40);
 
 test('открывает страницу входа на сайте и принимает токен с верным state', async () => {
-  const { login, opened } = begin({ lang: 'ru' });
+  const { login, opened } = begin({ lang: 'uk' });
   const { url, port, state } = await opened;
   assert.strictEqual(url.origin, ORIGIN);
   assert.strictEqual(url.pathname, '/desktop-login.html');
-  assert.strictEqual(url.searchParams.get('lang'), 'ru');
+  assert.strictEqual(url.searchParams.get('lang'), 'uk');
   assert.ok(port > 0 && state.length >= 24);
   const response = await post(port, '/callback', `state=${encodeURIComponent(state)}&token=${TOKEN}`, { Origin: ORIGIN });
   assert.strictEqual(response.status, 200);
-  assert.match(response.text, /Вход выполнен/);
+  assert.match(response.text, /Вхід виконано/);
   assert.deepStrictEqual(await login.promise, { token: TOKEN });
 });
 

@@ -56,7 +56,7 @@
       { icon: 'bars', title: 'Welcome to Socialka!', text: 'A quick tour, about a minute, shows where everything is. You can skip it at any time.' },
       { icon: '👤', target: '#display-name', title: 'Your name', text: 'This is how friends will see you in the room. You can leave it empty and get a guest name.' },
       { icon: '🔑', target: '#account-card', title: 'Account and friends', text: 'Sign in to get your own nickname and photo, add friends and see who is online. Rooms also work without an account.' },
-      { icon: '🌐', target: '#language-select', title: 'Language', text: 'Switch between Ukrainian, English and Russian here. The guide changes language too.' },
+      { icon: '🌐', target: '#language-select', title: 'Language', text: 'Choose the app language here. The guide changes language too.' },
       { icon: '🚪', target: '.room-actions', title: 'Join or create', text: 'Join a friend\'s room by code, or create a new room of your own.' },
       { icon: '🔢', target: '#join-form', title: 'Join by code', text: 'Type the code you got from a friend and press Join room. If the room has a password, a field for it appears. An invite link joins even faster.', before: () => switchForm('join') },
       { icon: '✨', target: '#create-form', title: 'Create your room', text: 'Name the room, and in More options set the participant limit, a password and the sound quality. Then share the code or the link.', before: () => switchForm('create') },

@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const { createLimiter } = require('./accounts');
 
 const TOKEN_RE = /^[A-Za-z0-9_:.-]{20,400}$/;
-const LANGUAGES = ['uk', 'en', 'ru'];
+const LANGUAGES = ['uk', 'en'];
 const MAX_TOKENS_PER_USER = 5; // телефоны одного человека: старые токены вытесняются
 const KIND_COOLDOWN_MS = 30000; // про одно и то же событие от одного человека не чаще раза в 30 секунд
 const MAX_PER_HOUR = 30; // всего пушей одному получателю в час
@@ -21,18 +21,15 @@ const DEAD_TOKEN_CODES = new Set(['messaging/registration-token-not-registered',
 const TEXTS = {
   'friend-request': {
     en: (nick) => `${nick} wants to add you as a friend`,
-    uk: (nick) => `${nick} хоче додати вас у друзі`,
-    ru: (nick) => `${nick} хочет добавить вас в друзья`
+    uk: (nick) => `${nick} хоче додати вас у друзі`
   },
   'friend-accepted': {
     en: (nick) => `You are now friends with ${nick}`,
-    uk: (nick) => `Тепер ви друзі з ${nick}`,
-    ru: (nick) => `Теперь вы друзья с ${nick}`
+    uk: (nick) => `Тепер ви друзі з ${nick}`
   },
   invite: {
     en: (nick) => `${nick} invited you to a voice room`,
-    uk: (nick) => `${nick} запрошує вас до кімнати`,
-    ru: (nick) => `${nick} приглашает вас в комнату`
+    uk: (nick) => `${nick} запрошує вас до кімнати`
   }
 };
 const TTL = { invite: INVITE_TTL_MS, 'friend-request': DAY_MS, 'friend-accepted': DAY_MS };
