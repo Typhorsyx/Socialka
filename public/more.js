@@ -81,7 +81,11 @@
     if (!event.target.closest('button')) return;
     close(false);
     // Кнопка спряталась вместе с меню: возвращаем фокус на «Ещё», если его больше никто не забрал (например, окно камеры).
-    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) moreButton.focus({ preventScroll: true }); }, 80);
+    // Если открылась сетка реакций, фокус не трогаем: иначе reactions.js увидит focusin на «Ещё» и сразу закроет сетку.
+    setTimeout(() => {
+      if (document.querySelector('#reaction-picker:not([hidden])')) return;
+      if (!document.activeElement || document.activeElement === document.body) moreButton.focus({ preventScroll: true });
+    }, 80);
   });
 
   document.addEventListener('pointerdown', (event) => { if (isOpen() && !wrap.contains(event.target)) close(false); }, true);
