@@ -257,6 +257,7 @@ const I18N_DICTIONARY = {
     'Sunset': 'Захід сонця',
     'Mint': 'М’ята',
     'The style changes the colors of the app on this device.': 'Стиль змінює кольори застосунку на цьому пристрої.',
+    'The home screen icon changes with the style. On some phones it takes a few seconds.': 'Іконка на головному екрані змінюється разом зі стилем. На деяких телефонах це займає кілька секунд.',
     'Leave blank to keep current password': 'Залиште порожнім, щоб не міняти пароль',
     'Leave': 'Вийти',
     'Level for everyone': 'Гучність для всіх',

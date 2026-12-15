@@ -45,6 +45,11 @@ function syncThemeControls(doc, theme) {
   }
 }
 
+// Иконка на рабочем столе Android: в приложении-обёртке есть плагин AppIcon (AppIconPlugin.java).
+function nativeAppIcon(win) {
+  try { return win?.Capacitor?.isNativePlatform?.() ? win.Capacitor.Plugins?.AppIcon || null : null; } catch { return null; }
+}
+
 if (typeof document !== 'undefined') {
   let currentTheme = THEME_DEFAULT;
   const readStorage = (key) => localStorage.getItem(key);
@@ -55,16 +60,22 @@ if (typeof document !== 'undefined') {
     try { localStorage.setItem(THEME_STORAGE_KEY, currentTheme); } catch { /* Storage is optional. */ }
     syncThemeControls(document, currentTheme);
     window.socialkaDesktop?.setTheme?.(currentTheme);
+    void nativeAppIcon(window)?.setIcon?.({ theme: currentTheme }).catch?.(() => {});
     window.dispatchEvent(new CustomEvent('socialka-theme', { detail: currentTheme }));
   };
 
   document.addEventListener('DOMContentLoaded', () => {
     syncThemeControls(document, currentTheme);
     window.socialkaDesktop?.setTheme?.(currentTheme);
+    const iconPlugin = nativeAppIcon(window);
+    const iconHint = document.getElementById('theme-icon-hint');
+    if (iconHint && iconPlugin) iconHint.hidden = false;
+    // Если стиль выбран раньше, чем приложение получило смену иконки, подтягиваем иконку (плагин ничего не делает, если она уже нужная).
+    void iconPlugin?.setIcon?.({ theme: currentTheme }).catch?.(() => {});
     for (const button of document.querySelectorAll('[data-theme-option]')) {
       button.addEventListener('click', () => setTheme(button.dataset.themeOption));
     }
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls, themeIconHrefs };
+if (typeof module !== 'undefined') module.exports = { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls, themeIconHrefs, nativeAppIcon };

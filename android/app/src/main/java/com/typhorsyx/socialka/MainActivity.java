@@ -55,6 +55,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallServicePlugin.class);
+        registerPlugin(AppIconPlugin.class);
         super.onCreate(savedInstanceState);
         // Only a fresh launch: after the system re-creates the activity the same intent must not join the room again.
         String inviteCode = savedInstanceState == null ? inviteCodeFrom(getIntent()) : null;
