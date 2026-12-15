@@ -182,6 +182,10 @@ const BOARD_WIDTHS = [0.003, 0.006, 0.014];
       if (isOpen()) { updateUi(); redraw(); }
       return;
     }
+    if (message.type === 'board-activity') {
+      if (!isOpen() && typeof showRoomToast === 'function') showRoomToast(t('{name} is drawing on the whiteboard', { name: String(message.name || '') }));
+      return;
+    }
     if (!boardState.synced) return;
     if (message.type === 'board-stroke') {
       const target = boardState.slides.find((item) => item.id === message.slide);

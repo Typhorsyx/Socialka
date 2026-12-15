@@ -443,6 +443,7 @@ const I18N_DICTIONARY = {
     'Reply': 'Відповісти',
     'Poll': 'Опитування',
     'Whiteboard': 'Дошка',
+    '{name} is drawing on the whiteboard': '{name} малює на дошці',
     'Previous slide': 'Попередній слайд',
     'Next slide': 'Наступний слайд',
     'Add slide': 'Додати слайд',

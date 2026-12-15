@@ -49,6 +49,7 @@ const BOARD_MAX_STROKES = 400;
 const BOARD_MAX_ROOM_POINTS = 60000;
 const BOARD_MAX_STROKE_POINTS = 2500;
 const BOARD_MAX_CHUNK_POINTS = 80;
+const BOARD_ACTIVITY_QUIET_MS = 90 * 1000;
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
@@ -522,6 +523,10 @@ function handleBoardStroke(socket, message) {
   if (stroke.points.length + points.length > BOARD_MAX_STROKE_POINTS || board.points + points.length > BOARD_MAX_ROOM_POINTS) return full();
   stroke.points.push(...points);
   board.points += points.length;
+  // First stroke after a quiet minute and a half: tell the others once, so they know someone started drawing.
+  const now = Date.now();
+  if (!board.lastAt || now - board.lastAt > BOARD_ACTIVITY_QUIET_MS) boardSend(room, { type: 'board-activity', name: member.name }, member.peerId);
+  board.lastAt = now;
   boardSend(room, { type: 'board-stroke', slide: slide.id, stroke: { id: stroke.id, peerId: stroke.peerId, color: stroke.color, width: stroke.width, erase: stroke.erase }, points }, member.peerId);
 }
 

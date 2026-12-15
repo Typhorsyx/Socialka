@@ -58,6 +58,8 @@ test('whiteboard: sync, strokes, undo, clear, slides, permissions', async () => 
 
     // a stroke reaches the other person, not the author; values are clamped and chunks are capped
     host.send({ type: 'board-stroke', slide: first, id: 's1', color: '#ff0000', width: 0.5, points: [[0.1, 0.2], [2, -1], ['x', 1], ...Array.from({ length: 200 }, () => [0.5, 0.5])] });
+    // the first stroke after a quiet time announces itself once, only to the others
+    assert.equal((await bob.next('board-activity')).name, 'Host');
     const chunk = await bob.next('board-stroke');
     assert.equal(chunk.stroke.color, '#ff0000');
     assert.equal(chunk.stroke.width, 0.04);
@@ -66,6 +68,7 @@ test('whiteboard: sync, strokes, undo, clear, slides, permissions', async () => 
     // continuing the same stroke; someone else cannot extend it
     host.send({ type: 'board-stroke', slide: first, id: 's1', points: [[0.3, 0.3]] });
     assert.equal((await bob.next('board-stroke')).points.length, 1);
+    assert.equal(await Promise.race([bob.next('board-activity').then(() => 'again'), new Promise((resolve) => setTimeout(() => resolve('quiet'), 300))]), 'quiet');
     bob.send({ type: 'board-stroke', slide: first, id: 's1', points: [[0.9, 0.9]] });
     bob.send({ type: 'board-stroke', slide: first, id: 's2', color: 'bad', points: [[0.4, 0.4]] });
     assert.equal((await host.next('board-stroke')).stroke.color, '#ffffff');
