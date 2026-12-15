@@ -225,7 +225,19 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
     drawSlide(ctx, width, height, shown);
   }
 
+  // Strip on the call screen: the host can stop the presentation from there, others can open the board.
+  function updateBar() {
+    const bar = $('board-present-bar');
+    if (!bar) return;
+    const on = boardState.present !== null;
+    bar.hidden = !on;
+    if (!on) return;
+    $('board-present-text').textContent = isHost() ? t('You are showing your slide to everyone') : t('The host is showing the board');
+    $('board-present-action').textContent = isHost() ? t('Stop presenting') : t('Open board');
+  }
+
   function scheduleBackground() {
+    updateBar();
     if (!background || backgroundFrame || boardState.present === null) return;
     backgroundFrame = requestAnimationFrame(() => { backgroundFrame = 0; renderBackground(); });
   }
@@ -683,9 +695,11 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
     textInput.hidden = true;
     Object.assign(boardState, { slides: [], index: 0, synced: false, present: null, mode: 'draw', selected: null, drawing: null, pending: [], armed: '' });
     if (background) background.hidden = true;
+    updateBar();
   };
 
   window.boardOpen = open;
+  $('board-present-action')?.addEventListener('click', () => { if (isHost()) send({ type: 'board-present', on: false }); else open(); });
 
   // ----- build the toolbar -----
   for (const color of BOARD_COLORS) {

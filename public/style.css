@@ -365,7 +365,10 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .board-present.is-on { background: rgba(154, 233, 210, .22); border-color: rgba(154, 233, 210, .6); color: var(--accent); }
 /* the slide the host presents, behind the call */
 .call-panel { position: relative; }
-.board-bg { position: absolute; z-index: -1; left: 0; top: 50%; width: 100%; aspect-ratio: 16 / 9; height: auto; opacity: .5; pointer-events: none; transform: translateY(-50%); }
+.board-bg { position: absolute; z-index: -1; left: 0; top: 50%; width: 100%; aspect-ratio: 16 / 9; height: auto; opacity: .32; pointer-events: none; transform: translateY(-50%); }
+.board-present-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; padding: 8px 8px 8px 14px; border: 1px solid rgba(154, 233, 210, .4); border-radius: 16px; background: rgba(154, 233, 210, .12); color: var(--accent); font-size: 13px; font-weight: 650; }
+.board-present-bar[hidden] { display: none; }
+.board-present-action { min-height: 0; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .1); color: var(--text); font-size: 13px; }
 .board-bg[hidden] { display: none; }
 .app-shell.screen-active .board-bg { display: none; }
 .board-status { position: absolute; left: 50%; bottom: 10px; max-width: 90%; margin: 0; padding: 6px 12px; border-radius: 999px; background: rgba(60, 52, 130, .95); font-size: 13px; transform: translateX(-50%); }
