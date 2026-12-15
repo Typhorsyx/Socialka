@@ -14,6 +14,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
   <script src="/i18n.js" defer></script>
   <script src="/avatar.js" defer></script>
   <script src="/screen-core.js" defer></script>
@@ -404,6 +405,16 @@
               <button class="mode-option" type="button" role="radio" data-language="uk" aria-checked="false">Українська</button>
               <button class="mode-option" type="button" role="radio" data-language="en" aria-checked="false">English</button>
             </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 data-i18n>Style</h3>
+            <div class="mode-picker theme-picker" role="radiogroup" aria-label="Style" data-i18n-attr="aria-label">
+              <button class="mode-option theme-option" type="button" role="radio" data-theme-option="classic" aria-checked="true"><span class="theme-dot theme-dot-classic" aria-hidden="true"></span><span data-i18n>Classic</span></button>
+              <button class="mode-option theme-option" type="button" role="radio" data-theme-option="sunset" aria-checked="false"><span class="theme-dot theme-dot-sunset" aria-hidden="true"></span><span data-i18n>Sunset</span></button>
+              <button class="mode-option theme-option" type="button" role="radio" data-theme-option="mint" aria-checked="false"><span class="theme-dot theme-dot-mint" aria-hidden="true"></span><span data-i18n>Mint</span></button>
+            </div>
+            <p class="settings-hint" data-i18n>The style changes the colors of the app on this device.</p>
           </section>
 
           <section class="settings-group">
