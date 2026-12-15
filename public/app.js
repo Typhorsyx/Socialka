@@ -2175,6 +2175,8 @@ async function handleSignal(message) {
     updateMediaSessionMetadata();
   } else if (message.type === 'chat') {
     chatReceive(message);
+  } else if (typeof message.type === 'string' && message.type.startsWith('board-')) {
+    if (typeof boardReceive === 'function') boardReceive(message);
   } else if (message.type === 'chat-update') {
     chatUpdate(message.message);
   } else if (message.type === 'chat-delete') {
@@ -2281,6 +2283,7 @@ async function handleSignal(message) {
     const errorMessage = errorText(message);
     if (message.code === 'screen-limit') screenOnLimit();
     if (message.code === 'camera-limit') cameraOnLimit();
+    if (message.code === 'board-full' && typeof boardError === 'function') boardError(message.code);
     if (localPeerId && roomSettingsPanel && !roomSettingsPanel.hidden) roomSettingsStatus.textContent = errorMessage;
     else joinStatus.textContent = errorMessage;
     showRoomToast(errorMessage);
@@ -2460,6 +2463,7 @@ async function resetCallState({ notifyServer = true, showJoinScreen = true, pres
   screenResetForCall();
   cameraResetForCall();
   if (typeof chatReset === 'function') chatReset();
+  if (typeof boardReset === 'function') boardReset();
   closePeerConnections();
   for (const key of Array.from(analysers.keys())) disconnectAnalyser(key);
   clearInterval(speakingTimer);

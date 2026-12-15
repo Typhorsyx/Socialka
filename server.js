@@ -43,6 +43,12 @@ const CHAT_FILES_PER_ROOM_MAX = 25;
 const CHAT_FILES_ROOM_BYTES = 40 * 1024 * 1024;
 const CHAT_FILES_TOTAL_BYTES = (Number(process.env.CHAT_FILES_TOTAL_MB) || 150) * 1024 * 1024;
 const CHAT_FILE_ORPHAN_MS = 2 * 60 * 1000;
+// Shared whiteboard: slides with strokes in normalized 0..1 coordinates, kept in memory while the room is alive.
+const BOARD_MAX_SLIDES = 20;
+const BOARD_MAX_STROKES = 400;
+const BOARD_MAX_ROOM_POINTS = 60000;
+const BOARD_MAX_STROKE_POINTS = 2500;
+const BOARD_MAX_CHUNK_POINTS = 80;
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
@@ -465,6 +471,113 @@ server.on('upgrade', (req, socket, head) => {
   }
   acceptUpgrade(wss, req, socket, head);
 });
+
+
+// ---------- whiteboard ----------
+function boardOf(room) {
+  if (!room.board) room.board = { slides: [{ id: randomUUID().slice(0, 8), owner: null, strokes: [] }], points: 0 };
+  return room.board;
+}
+
+function boardSlidePoints(slide) {
+  return slide.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0);
+}
+
+function boardSend(room, payload, exceptPeerId) {
+  for (const peer of onlineMembers(room)) if (peer.peerId !== exceptPeerId) send(peer.socket, payload);
+}
+
+function boardCanManage(room, member, slide) {
+  return room.hostId === member.peerId || slide.owner === member.peerId;
+}
+
+function handleBoardSync(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  send(socket, { type: 'board-state', slides: boardOf(context.room).slides });
+}
+
+function handleBoardStroke(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  const slide = typeof message.slide === 'string' ? board.slides.find((item) => item.id === message.slide) : null;
+  if (!slide || typeof message.id !== 'string' || message.id.length > 40 || !Array.isArray(message.points)) return;
+  const points = [];
+  for (const point of message.points.slice(0, BOARD_MAX_CHUNK_POINTS)) {
+    if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+    points.push([Math.round(Math.min(1, Math.max(0, point[0])) * 10000) / 10000, Math.round(Math.min(1, Math.max(0, point[1])) * 10000) / 10000]);
+  }
+  if (!points.length) return;
+  let stroke = slide.strokes.find((item) => item.id === message.id);
+  if (stroke && stroke.peerId !== member.peerId) return;
+  const full = () => send(socket, { type: 'error', code: 'board-full', message: 'The board is full: clear a slide or remove one.' });
+  if (!stroke) {
+    if (slide.strokes.length >= BOARD_MAX_STROKES) return full();
+    const width = Number(message.width);
+    stroke = { id: message.id, peerId: member.peerId, color: typeof message.color === 'string' && /^#[0-9a-f]{6}$/i.test(message.color) ? message.color.toLowerCase() : '#ffffff', width: Number.isFinite(width) ? Math.min(0.04, Math.max(0.002, width)) : 0.006, erase: message.erase === true, points: [] };
+    slide.strokes.push(stroke);
+  }
+  if (stroke.points.length + points.length > BOARD_MAX_STROKE_POINTS || board.points + points.length > BOARD_MAX_ROOM_POINTS) return full();
+  stroke.points.push(...points);
+  board.points += points.length;
+  boardSend(room, { type: 'board-stroke', slide: slide.id, stroke: { id: stroke.id, peerId: stroke.peerId, color: stroke.color, width: stroke.width, erase: stroke.erase }, points }, member.peerId);
+}
+
+// Remove my last stroke on a slide.
+function handleBoardUndo(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  const slide = typeof message.slide === 'string' ? board.slides.find((item) => item.id === message.slide) : null;
+  if (!slide) return;
+  let index = -1;
+  for (let i = slide.strokes.length - 1; i >= 0; i -= 1) if (slide.strokes[i].peerId === member.peerId) { index = i; break; }
+  if (index < 0) return;
+  const [removed] = slide.strokes.splice(index, 1);
+  board.points -= removed.points.length;
+  boardSend(room, { type: 'board-stroke-remove', slide: slide.id, id: removed.id });
+}
+
+// Clear a slide: the host or the person who made the slide.
+function handleBoardClear(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  const slide = typeof message.slide === 'string' ? board.slides.find((item) => item.id === message.slide) : null;
+  if (!slide || !boardCanManage(room, member, slide)) return;
+  board.points -= boardSlidePoints(slide);
+  slide.strokes = [];
+  boardSend(room, { type: 'board-clear', slide: slide.id });
+}
+
+function handleBoardSlideAdd(socket) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  if (board.slides.length >= BOARD_MAX_SLIDES) return send(socket, { type: 'error', code: 'board-full', message: 'The board is full: clear a slide or remove one.' });
+  const slide = { id: randomUUID().slice(0, 8), owner: member.peerId, strokes: [] };
+  board.slides.push(slide);
+  boardSend(room, { type: 'board-slide', slide, by: member.peerId });
+}
+
+// Remove a slide (host or its maker); the last slide is only cleared.
+function handleBoardSlideRemove(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  const index = typeof message.slide === 'string' ? board.slides.findIndex((item) => item.id === message.slide) : -1;
+  if (index < 0 || !boardCanManage(room, member, board.slides[index])) return;
+  if (board.slides.length === 1) return handleBoardClear(socket, message);
+  const [removed] = board.slides.splice(index, 1);
+  board.points -= boardSlidePoints(removed);
+  boardSend(room, { type: 'board-slide-remove', id: removed.id });
+}
 
 // ---------- files in chat (HTTP upload, kept in memory while the room is alive) ----------
 const chatUploadIpAllow = createLimiter(20, 60000);
@@ -1727,6 +1840,12 @@ wss.on('connection', (socket) => {
     if (message.type === 'chat-edit') return handleChatEdit(socket, message);
     if (message.type === 'chat-delete') return handleChatDelete(socket, message);
     if (message.type === 'chat-react') return handleChatReact(socket, message);
+    if (message.type === 'board-sync') return handleBoardSync(socket);
+    if (message.type === 'board-stroke') return handleBoardStroke(socket, message);
+    if (message.type === 'board-undo') return handleBoardUndo(socket, message);
+    if (message.type === 'board-clear') return handleBoardClear(socket, message);
+    if (message.type === 'board-slide-add') return handleBoardSlideAdd(socket);
+    if (message.type === 'board-slide-remove') return handleBoardSlideRemove(socket, message);
     if (message.type === 'chat-poll') return handleChatPoll(socket, message);
     if (message.type === 'chat-vote') return handleChatVote(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);
