@@ -114,15 +114,10 @@
     </section>
 
     <section id="call-screen" class="panel call-panel" aria-labelledby="call-title" hidden>
-      <canvas id="board-bg" class="board-bg" aria-hidden="true" hidden></canvas>
       <h1 id="call-title" class="visually-hidden" data-i18n>In the call</h1>
       <section id="screen-stage" class="screen-stage" hidden aria-label="Shared screens" data-i18n-attr="aria-label">
         <div id="screen-tiles" class="screen-tiles"></div>
       </section>
-      <div id="board-present-bar" class="board-present-bar" hidden>
-        <span id="board-present-text"></span>
-        <button id="board-present-action" class="board-present-action" type="button"></button>
-      </div>
       <div class="call-main">
       <div class="call-top">
         <p class="room-label"><span id="active-room-name"></span><small class="room-code-line"><span data-i18n>Code</span> <button id="active-room" class="room-code is-hidden" type="button" aria-label="Show room code" data-i18n-attr="aria-label"></button><button id="room-code-toggle" class="room-code-toggle" type="button" aria-pressed="false" aria-label="Show room code" data-i18n-attr="aria-label"><svg class="eye-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg></button></small></p>
@@ -166,6 +161,7 @@
       </section>
       <div class="section-head"><h2 class="participants-heading" data-i18n>Participants</h2><span id="participant-count" class="participant-count">1 participant</span></div>
       <div id="participants-list" class="participants-list" aria-label="Participants" data-i18n-attr="aria-label"></div>
+      <div id="call-side" class="call-side">
       <details id="music-panel" class="music-panel">
         <summary><span class="music-summary-title" data-i18n>Music</span><span id="music-summary-status" class="music-summary-status">Queue is empty</span></summary>
         <div class="music-body">
@@ -202,6 +198,18 @@
           <p id="music-status" class="music-status" role="status" aria-live="polite"></p>
         </div>
       </details>
+      <section id="board-view" class="board-view" aria-label="Presentation" data-i18n-attr="aria-label" hidden>
+        <div class="board-view-head">
+          <strong id="board-view-title" class="board-view-title"></strong>
+          <span class="board-view-actions">
+            <button id="board-view-open" class="board-present-action" type="button" data-i18n>Open board</button>
+            <button id="board-view-collapse" class="board-present-action" type="button" aria-expanded="true" aria-label="Collapse" data-i18n-attr="aria-label">▾</button>
+            <button id="board-view-stop" class="board-present-action is-stop" type="button" hidden data-i18n>Stop presenting</button>
+          </span>
+        </div>
+        <canvas id="board-bg" class="board-bg" role="button" tabindex="0" aria-label="Open board" data-i18n-attr="aria-label"></canvas>
+      </section>
+      </div>
       <p id="mode-error" class="mode-error" role="status" aria-live="polite"></p>
       <aside id="battery-hint" class="battery-hint" hidden>
         <span data-i18n>Allow background work to help keep calls active.</span>

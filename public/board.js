@@ -4,7 +4,7 @@
 'use strict';
 
 const boardOverlay = document.getElementById('board-overlay');
-const boardState = { slides: [], index: 0, synced: false, present: null, color: '#ffffff', width: 0.006, erase: false, mode: 'draw', sticker: '👍', selected: null, drawing: null, counter: 0, armed: '', armTimer: null, pending: [], flushTimer: null };
+const boardState = { slides: [], index: 0, synced: false, present: null, collapsed: false, color: '#ffffff', width: 0.006, erase: false, mode: 'draw', sticker: '👍', selected: null, drawing: null, counter: 0, armed: '', armTimer: null, pending: [], flushTimer: null };
 const BOARD_COLORS = ['#ffffff', '#ffd98e', '#ff9fc7', '#8fe9d2', '#8fd3ff', '#b7a2ff'];
 const BOARD_WIDTHS = [0.003, 0.006, 0.014];
 const BOARD_STICKERS = ['👍', '❤️', '😂', '🎉', '⭐', '🔥', '❓', '✅', '❌', '💡', '😮', '👀'];
@@ -212,8 +212,7 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
   function renderBackground() {
     if (!background) return;
     const shown = boardState.present !== null && boardState.synced ? boardState.slides.find((item) => item.id === boardState.present) : null;
-    background.hidden = !shown;
-    if (!shown) return;
+    if (!shown || boardState.collapsed) return;
     const rect = background.getBoundingClientRect();
     if (!rect.width) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -225,15 +224,20 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
     drawSlide(ctx, width, height, shown);
   }
 
-  // Strip on the call screen: the host can stop the presentation from there, others can open the board.
+  // The presented slide is a card on the call screen: everyone sees it while the host presents; it can be collapsed or opened big.
   function updateBar() {
-    const bar = $('board-present-bar');
-    if (!bar) return;
+    const view = $('board-view');
+    if (!view) return;
     const on = boardState.present !== null;
-    bar.hidden = !on;
+    view.hidden = !on;
     if (!on) return;
-    $('board-present-text').textContent = isHost() ? t('You are showing your slide to everyone') : t('The host is showing the board');
-    $('board-present-action').textContent = isHost() ? t('Stop presenting') : t('Open board');
+    view.classList.toggle('is-collapsed', boardState.collapsed);
+    $('board-view-title').textContent = isHost() ? t('Presenting: you show your slide to everyone') : t("Presenting: the host's slide");
+    $('board-view-stop').hidden = !isHost();
+    const collapse = $('board-view-collapse');
+    collapse.textContent = boardState.collapsed ? '▸' : '▾';
+    collapse.setAttribute('aria-expanded', String(!boardState.collapsed));
+    collapse.setAttribute('aria-label', boardState.collapsed ? t('Expand') : t('Collapse'));
   }
 
   function scheduleBackground() {
@@ -575,9 +579,9 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
       if (boardState.present === null) {
         if (before !== null && !isHost() && typeof showRoomToast === 'function') showRoomToast(t('Presentation ended'));
         if (!isOpen()) boardState.synced = false;
-        if (background) background.hidden = true;
       } else {
         if (!boardState.synced || message.quiet) send({ type: 'board-sync' });
+        if (before === null) boardState.collapsed = false;
         if (before === null && !message.quiet && message.by !== localPeerId && typeof showRoomToast === 'function' && !isOpen()) showRoomToast(t('{name} is presenting the board', { name: String(roomSettings?.hostName || '') }));
         if (message.by !== localPeerId) {
           followPresenter();
@@ -694,12 +698,16 @@ const BOARD_MODES = ['draw', 'select', 'rect', 'ellipse', 'text', 'sticker'];
     editing = null;
     textInput.hidden = true;
     Object.assign(boardState, { slides: [], index: 0, synced: false, present: null, mode: 'draw', selected: null, drawing: null, pending: [], armed: '' });
-    if (background) background.hidden = true;
+    boardState.collapsed = false;
     updateBar();
   };
 
   window.boardOpen = open;
-  $('board-present-action')?.addEventListener('click', () => { if (isHost()) send({ type: 'board-present', on: false }); else open(); });
+  $('board-view-open')?.addEventListener('click', open);
+  $('board-view-stop')?.addEventListener('click', () => { if (isHost()) send({ type: 'board-present', on: false }); });
+  $('board-view-collapse')?.addEventListener('click', () => { boardState.collapsed = !boardState.collapsed; updateBar(); scheduleBackground(); });
+  background?.addEventListener('click', open);
+  background?.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
 
   // ----- build the toolbar -----
   for (const color of BOARD_COLORS) {

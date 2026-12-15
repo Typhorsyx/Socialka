@@ -363,14 +363,20 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .board-sticker.is-on { border-color: rgba(169, 155, 255, .8); background: rgba(169, 155, 255, .25); }
 .board-presenting { margin: 0; color: var(--accent); font-size: 13px; text-align: center; }
 .board-present.is-on { background: rgba(154, 233, 210, .22); border-color: rgba(154, 233, 210, .6); color: var(--accent); }
-/* the slide the host presents, behind the call */
-.call-panel { position: relative; }
-.board-bg { position: absolute; z-index: -1; left: 0; top: 50%; width: 100%; aspect-ratio: 16 / 9; height: auto; opacity: .32; pointer-events: none; transform: translateY(-50%); }
-.board-present-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; padding: 8px 8px 8px 14px; border: 1px solid rgba(154, 233, 210, .4); border-radius: 16px; background: rgba(154, 233, 210, .12); color: var(--accent); font-size: 13px; font-weight: 650; }
-.board-present-bar[hidden] { display: none; }
-.board-present-action { min-height: 0; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .1); color: var(--text); font-size: 13px; }
-.board-bg[hidden] { display: none; }
-.app-shell.screen-active .board-bg { display: none; }
+/* the slide the host presents: its own card on the call screen, under the music */
+.board-view { margin-top: 12px; padding: 10px; border: 1px solid rgba(154, 233, 210, .35); border-radius: 18px; background: rgba(154, 233, 210, .07); }
+.board-view[hidden] { display: none; }
+.board-view-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.board-view-title { color: var(--accent); font-size: 13px; }
+.board-view-actions { display: flex; align-items: center; gap: 6px; }
+.board-present-action { min-height: 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .1); color: var(--text); font-size: 13px; }
+.board-present-action.is-stop { color: #ff9fae; border-color: rgba(255, 159, 174, .5); }
+.board-present-action[hidden] { display: none; }
+.board-bg { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 12px; cursor: pointer; }
+.board-view.is-collapsed .board-bg { display: none; }
+.board-view.is-collapsed .board-view-head { margin-bottom: 0; }
+/* phone: the card simply follows the music; wide screen: music and card share the right column */
+.call-side { display: contents; }
 .board-status { position: absolute; left: 50%; bottom: 10px; max-width: 90%; margin: 0; padding: 6px 12px; border-radius: 999px; background: rgba(60, 52, 130, .95); font-size: 13px; transform: translateX(-50%); }
 .board-status[hidden] { display: none; }
 .board-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
@@ -821,7 +827,8 @@ input[type="range"].rng-seek::-moz-range-thumb, input[type="range"].rng-screen::
   .app-shell.in-call:not(.screen-active) .call-main > #call-invite-card,
   .app-shell.in-call:not(.screen-active) .call-main > .section-head,
   .app-shell.in-call:not(.screen-active) .call-main > #participants-list { grid-column: 1; }
-  .app-shell.in-call:not(.screen-active) .call-main > #music-panel { grid-column: 2; grid-row: 2 / span 4; }
+  .app-shell.in-call:not(.screen-active) .call-main > #call-side { grid-column: 2; grid-row: 2 / span 4; display: flex; flex-direction: column; gap: 12px; }
+  .app-shell.in-call:not(.screen-active) .call-side > #board-view { margin-top: 0; }
   .app-shell.in-call:not(.screen-active) .call-bar { width: 100%; max-width: 520px; margin-left: auto; margin-right: auto; }
 }
 
