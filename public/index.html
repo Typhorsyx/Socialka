@@ -265,8 +265,11 @@
           <label class="check-row"><input id="chat-poll-multi" type="checkbox"><span data-i18n>Several answers allowed</span></label>
           <div class="chat-poll-buttons"><button id="chat-poll-cancel" class="secondary-button" type="button" data-i18n>Cancel</button><button id="chat-poll-create" type="button" data-i18n>Create poll</button></div>
         </form>
+        <div id="chat-upload" class="chat-context chat-upload" hidden><span id="chat-upload-text"></span><button id="chat-upload-cancel" type="button" aria-label="Cancel" data-i18n-attr="aria-label">×</button></div>
         <div id="chat-context" class="chat-context" hidden><span id="chat-context-text"></span><button id="chat-context-cancel" type="button" aria-label="Cancel" data-i18n-attr="aria-label">×</button></div>
         <div class="chat-compose">
+          <button id="chat-attach" class="chat-poll-open" type="button" aria-label="Attach file" data-i18n-attr="aria-label">📎</button>
+          <input id="chat-file-input" type="file" multiple hidden>
           <button id="chat-poll-open" class="chat-poll-open" type="button" aria-label="Poll" data-i18n-attr="aria-label">📊</button>
           <textarea id="chat-input" class="chat-input" rows="1" placeholder="Write a message" aria-label="Message" data-i18n-attr="placeholder,aria-label"></textarea>
           <button id="chat-send" class="chat-send" type="button" aria-label="Send" data-i18n-attr="aria-label">

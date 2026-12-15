@@ -337,6 +337,19 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .chat-context span { flex: 1; min-width: 0; overflow: hidden; color: var(--text-soft); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-context button { flex: 0 0 30px; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 20px; }
 
+/* files in chat */
+.chat-image { display: block; width: auto; max-width: 100%; max-height: 260px; min-height: 60px; margin: 2px 0 4px; border-radius: 12px; background: rgba(255, 255, 255, .06); object-fit: contain; cursor: zoom-in; }
+.chat-video { display: block; width: 100%; max-width: 320px; max-height: 260px; margin: 2px 0 4px; border-radius: 12px; background: #07061a; }
+.chat-file { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .07); color: var(--text); text-decoration: none; }
+.chat-file-icon { font-size: 22px; }
+.chat-file-info { display: grid; min-width: 0; gap: 1px; }
+.chat-file-info strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-file-info small { color: var(--muted); font-size: 12px; }
+.chat-upload.is-error { border-left-color: #ff9fae; }
+.chat-upload.is-error span { color: #ff9fae; }
+.chat-lightbox { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(8, 6, 26, .9); cursor: zoom-out; animation: fade-in .2s ease both; }
+.chat-lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; object-fit: contain; }
+
 /* polls */
 .chat-poll-open { display: grid; flex: 0 0 46px; place-items: center; width: 46px; height: 46px; min-height: 46px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--glass-strong); font-size: 20px; }
 .chat-poll-form { display: grid; gap: 8px; max-height: 38dvh; margin-bottom: 8px; padding: 10px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, .06); }

@@ -37,6 +37,12 @@ const MUSIC_MAX_SECONDS = 86400;
 const MUSIC_STATE_MIN_INTERVAL_MS = 150;
 const MUSIC_MAX_QUEUE = 60;
 const CHAT_HISTORY_LIMIT = 100;
+// Files in chat live in server memory only while the room is alive (nothing is written to disk).
+const CHAT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+const CHAT_FILES_PER_ROOM_MAX = 25;
+const CHAT_FILES_ROOM_BYTES = 40 * 1024 * 1024;
+const CHAT_FILES_TOTAL_BYTES = (Number(process.env.CHAT_FILES_TOTAL_MB) || 150) * 1024 * 1024;
+const CHAT_FILE_ORPHAN_MS = 2 * 60 * 1000;
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
@@ -459,6 +465,115 @@ server.on('upgrade', (req, socket, head) => {
   }
   acceptUpgrade(wss, req, socket, head);
 });
+
+// ---------- files in chat (HTTP upload, kept in memory while the room is alive) ----------
+const chatUploadIpAllow = createLimiter(20, 60000);
+const chatUploadPeerAllow = createLimiter(8, 60000);
+const chatDownloadAllow = createLimiter(240, 60000);
+
+function chatFileKind(buffer, mime) {
+  const at = (offset, text) => buffer.length >= offset + text.length && buffer.toString('latin1', offset, offset + text.length) === text;
+  if (/^image\/(jpeg|png|gif|webp)$/.test(mime)) {
+    const ok = (mime === 'image/jpeg' && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff)
+      || (mime === 'image/png' && at(1, 'PNG'))
+      || (mime === 'image/gif' && at(0, 'GIF8'))
+      || (mime === 'image/webp' && at(0, 'RIFF') && at(8, 'WEBP'));
+    if (ok) return { kind: 'image', mime };
+  }
+  if (mime === 'video/mp4' && at(4, 'ftyp')) return { kind: 'video', mime };
+  if (mime === 'video/webm' && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return { kind: 'video', mime };
+  return { kind: 'file', mime: 'application/octet-stream' };
+}
+
+function cleanFileName(value) {
+  let name = '';
+  try { name = decodeURIComponent(String(value || '')); } catch { name = ''; }
+  name = Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f\\/:*?"<>|]/g, '').trim()).slice(0, 100).join('').trim();
+  return name || 'file';
+}
+
+function chatFilesBytes(room) {
+  let total = 0;
+  for (const file of room.files.values()) total += file.size;
+  return total;
+}
+
+function chatFilesTotalBytes() {
+  let total = 0;
+  for (const room of rooms.values()) total += chatFilesBytes(room);
+  return total;
+}
+
+function dropOrphanFiles(room) {
+  const now = Date.now();
+  for (const [id, file] of room.files) if (!file.attached && now - file.at > CHAT_FILE_ORPHAN_MS) room.files.delete(id);
+}
+
+// Checks who is uploading BEFORE the body is read, so strangers cannot make the server buffer megabytes.
+function chatUploadGate(req, res, next) {
+  const fail = (status, error) => { res.set('Cache-Control', 'no-store'); return res.status(status).json({ error }); };
+  if (!chatUploadIpAllow(clientIp(req))) return fail(429, 'rate-limited');
+  const room = rooms.get(normalizeRoomCode(String(req.params.code || '')));
+  const peerId = String(req.get('x-peer-id') || '');
+  const clientId = String(req.get('x-client-id') || '');
+  const member = room?.members.get(peerId);
+  if (!room || !member || !clientId || member.clientId !== clientId) return fail(403, 'forbidden');
+  if (!chatUploadPeerAllow(`${room.code}:${peerId}`)) return fail(429, 'rate-limited');
+  const length = Number(req.get('content-length'));
+  if (!Number.isFinite(length) || length <= 0) return fail(411, 'length-required');
+  if (length > CHAT_FILE_MAX_BYTES) return fail(413, 'too-big');
+  dropOrphanFiles(room);
+  if (room.files.size >= CHAT_FILES_PER_ROOM_MAX || chatFilesBytes(room) + length > CHAT_FILES_ROOM_BYTES || chatFilesTotalBytes() + length > CHAT_FILES_TOTAL_BYTES) return fail(413, 'storage-full');
+  if (Array.from(room.files.values()).filter((file) => file.owner === peerId && !file.attached).length >= 3) return fail(429, 'rate-limited');
+  req.chatRoom = room;
+  req.chatMember = member;
+  next();
+}
+
+app.post('/api/chat-file/:code', chatUploadGate, express.raw({ type: () => true, limit: CHAT_FILE_MAX_BYTES }), (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const body = req.body;
+  if (!Buffer.isBuffer(body) || !body.length) return res.status(400).json({ error: 'empty' });
+  const room = req.chatRoom;
+  const { kind, mime } = chatFileKind(body, String(req.get('content-type') || '').split(';')[0].trim().toLowerCase());
+  const file = { id: randomUUID(), owner: req.chatMember.peerId, name: cleanFileName(req.get('x-file-name')), kind, mime, size: body.length, data: body, at: Date.now(), attached: false };
+  room.files.set(file.id, file);
+  console.log(`[chat-file] ${room.code} ${kind} ${body.length}B`);
+  res.json({ id: file.id, kind, name: file.name, size: file.size });
+});
+
+app.use((error, req, res, next) => {
+  if (req.path.startsWith('/api/chat-file/')) return res.status(error.status === 413 ? 413 : 400).json({ error: error.status === 413 ? 'too-big' : 'bad-request' });
+  return next(error);
+});
+
+// Download: the room code plus the random file id act as the key (like the room avatar address). Range is supported for video.
+app.get('/api/chat-file/:code/:id', (req, res) => {
+  if (!chatDownloadAllow(clientIp(req))) return res.status(429).json({ error: 'rate-limited' });
+  const room = rooms.get(normalizeRoomCode(String(req.params.code || '')));
+  const file = room?.files.get(String(req.params.id || ''));
+  if (!file || !file.attached) return res.status(404).json({ error: 'not-found' });
+  const inline = file.kind === 'image' || file.kind === 'video';
+  res.set({
+    'Content-Type': file.mime,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=3600',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`
+  });
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : Math.max(0, file.size - Number(range[2]));
+    let end = range[1] && range[2] ? Number(range[2]) : file.size - 1;
+    end = Math.min(end, file.size - 1);
+    if (start > end || start >= file.size) { res.set('Content-Range', `bytes */${file.size}`); return res.status(416).end(); }
+    res.status(206).set({ 'Content-Range': `bytes ${start}-${end}/${file.size}`, 'Content-Length': String(end - start + 1) });
+    return res.end(file.data.subarray(start, end + 1));
+  }
+  res.set('Content-Length', String(file.size));
+  res.end(file.data);
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 // /health отвечают клиенты (экран ожидания) и внешний «будильник» Render; no-store, чтобы ответ не брался из кэша перед сервером.
 app.get('/health', (_req, res) => { res.set('Cache-Control', 'no-store'); res.type('text').send('ok'); });
@@ -593,6 +708,7 @@ function createRoomRecord(code, options, hostId) {
     hostId,
     music: newMusic(),
     chat: [],
+    files: new Map(),
     bans: new Map(),
     reports: new Map(),
     chatState: new Map(),
@@ -1078,6 +1194,11 @@ const POLL_MAX_OPTIONS = 6;
 const POLL_QUESTION_MAX = 200;
 const POLL_OPTION_MAX = 80;
 
+function trimChat(room) {
+  if (room.chat.length <= CHAT_HISTORY_LIMIT) return;
+  for (const removed of room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT)) if (removed.file) room.files.delete(removed.file.id);
+}
+
 function cleanChatText(value) {
   if (typeof value !== 'string') return '';
   return Array.from(value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()).slice(0, CHAT_MAX_LENGTH).join('').trim();
@@ -1117,6 +1238,7 @@ function handleChatDelete(socket, message) {
   if (index < 0) return;
   if (room.chat[index].from !== member.peerId && room.hostId !== member.peerId) return;
   const [removed] = room.chat.splice(index, 1);
+  if (removed.file) room.files.delete(removed.file.id);
   broadcastChat(room, { type: 'chat-delete', id: removed.id });
 }
 
@@ -1159,7 +1281,7 @@ function handleChatPoll(socket, message) {
   state.times.push(now);
   const entry = { id: randomUUID(), from: member.peerId, name: member.name, text: question, at: now, poll: { multi: message.multi === true, options: options.map((text) => ({ text, votes: [] })) } };
   room.chat.push(entry);
-  if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
+  trimChat(room);
   broadcastChat(room, { type: 'chat', message: entry });
 }
 
@@ -1189,22 +1311,26 @@ function handleChat(socket, message) {
   const { room, member } = context;
   if (typeof message.text !== 'string') return send(socket, { type: 'error', code: 'invalid-input', message: 'Message must be text.' });
   const text = cleanChatText(message.text);
-  if (!text) return;
+  // An attachment was uploaded over HTTP first; here it is tied to a message (only by the person who uploaded it).
+  const file = typeof message.file === 'string' ? room.files.get(message.file) : null;
+  if (typeof message.file === 'string' && (!file || file.owner !== member.peerId || file.attached)) return send(socket, { type: 'error', code: 'invalid-input', message: 'The file is not available.' });
+  if (!text && !file) return;
   const now = Date.now();
   const state = chatStateFor(room, member.clientId);
   if (state.hostMuted) return send(socket, { type: 'error', code: 'chat-host-muted', message: 'The host turned off your chat.' });
   if (state.mutedUntil > now) return chatMutedError(socket, state, now);
   state.times = state.times.filter((time) => now - time < CHAT_RATE_WINDOW_MS);
   if (state.times.length >= CHAT_RATE_MAX) return chatViolation(socket, member, state, now, 'chat-rate', 'You are sending messages too fast. Wait a few seconds.');
-  if (state.last && state.last.text === text && now - state.last.at < CHAT_DUPLICATE_WINDOW_MS) return chatViolation(socket, member, state, now, 'chat-duplicate', 'Do not repeat the same message.');
+  if (!file && state.last && state.last.text === text && now - state.last.at < CHAT_DUPLICATE_WINDOW_MS) return chatViolation(socket, member, state, now, 'chat-duplicate', 'Do not repeat the same message.');
   state.times.push(now);
   state.last = { text, at: now };
   const entry = { id: randomUUID(), from: member.peerId, name: member.name, text, at: now };
+  if (file) { file.attached = true; entry.file = { id: file.id, name: file.name, kind: file.kind, size: file.size }; }
   // Reply: keep a short snapshot of the original so the quote survives if it is deleted later.
   const original = typeof message.replyTo === 'string' ? room.chat.find((item) => item.id === message.replyTo) : null;
-  if (original) entry.replyTo = { id: original.id, name: original.name, text: Array.from(original.text).slice(0, 80).join('') };
+  if (original) entry.replyTo = { id: original.id, name: original.name, text: Array.from(original.text || (original.file ? `📎 ${original.file.name}` : '')).slice(0, 80).join('') };
   room.chat.push(entry);
-  if (room.chat.length > CHAT_HISTORY_LIMIT) room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
+  trimChat(room);
   const out = { type: 'chat', message: entry };
   for (const peer of onlineMembers(room)) send(peer.socket, out);
 }

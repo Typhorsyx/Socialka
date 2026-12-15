@@ -21,7 +21,9 @@ const CHAT_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const chatContext = document.getElementById('chat-context');
 const chatContextText = document.getElementById('chat-context-text');
 const chatContextCancel = document.getElementById('chat-context-cancel');
-const chatState = { messages: [], ids: new Set(), unreadIds: new Set(), unread: 0, previewTimer: null, newId: '', highlight: new Set(), highlightTimer: null, below: 0, forceBottom: true, selectedId: '', replyId: '', editingId: '', deleteId: '' };
+const chatState = { messages: [], ids: new Set(), unreadIds: new Set(), unread: 0, previewTimer: null, newId: '', highlight: new Set(), highlightTimer: null, below: 0, forceBottom: true, selectedId: '', replyId: '', editingId: '', deleteId: '', pinned: true, media: new Map(), upload: null, noticeTimer: null };
+const CHAT_FILE_MAX_MB = 8;
+const CHAT_IMAGE_MAX_SIDE = 1600;
 
 function chatFormatTime(at) {
   try { return new Date(at).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
@@ -51,6 +53,70 @@ function chatAppendText(parent, text) {
 
 function chatCleanReply(reply) {
   return reply && typeof reply.id === 'string' ? { id: reply.id, name: String(reply.name || ''), text: String(reply.text || '') } : null;
+}
+
+function chatCleanFile(file) {
+  if (!file || typeof file.id !== 'string') return null;
+  return { id: file.id, name: String(file.name || 'file'), kind: ['image', 'video'].includes(file.kind) ? file.kind : 'file', size: Number(file.size) || 0 };
+}
+
+function chatFileUrl(file) {
+  return `/api/chat-file/${encodeURIComponent(roomCode)}/${encodeURIComponent(file.id)}`;
+}
+
+function chatFormatSize(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function chatPreviewTextOf(entry) {
+  return entry.text || (entry.file ? `${entry.file.kind === 'image' ? '🖼' : entry.file.kind === 'video' ? '🎬' : '📎'} ${entry.file.name}` : '');
+}
+
+// Media elements are kept per message, so a new message does not reload every picture; a playing video resumes after a redraw.
+function chatMediaNode(entry) {
+  const file = entry.file;
+  let node = chatState.media.get(entry.id);
+  if (node) return node;
+  const grown = () => { if (chatState.pinned && chatIsOpen()) chatScrollToBottom(); };
+  if (file.kind === 'image') {
+    node = document.createElement('img');
+    node.className = 'chat-image';
+    node.alt = file.name;
+    node.loading = 'lazy';
+    node.decoding = 'async';
+    node.src = chatFileUrl(file);
+    node.addEventListener('load', grown);
+    node.dataset.lightbox = '1';
+  } else if (file.kind === 'video') {
+    node = document.createElement('video');
+    node.className = 'chat-video';
+    node.controls = true;
+    node.playsInline = true;
+    node.preload = 'metadata';
+    node.src = chatFileUrl(file);
+    node.addEventListener('loadedmetadata', grown);
+  } else {
+    node = document.createElement('a');
+    node.className = 'chat-file';
+    node.href = chatFileUrl(file);
+    node.target = '_blank';
+    node.rel = 'noopener noreferrer';
+    node.download = file.name;
+    const icon = document.createElement('span');
+    icon.className = 'chat-file-icon';
+    icon.textContent = '📎';
+    const info = document.createElement('span');
+    info.className = 'chat-file-info';
+    const name = document.createElement('strong');
+    name.textContent = file.name;
+    const size = document.createElement('small');
+    size.textContent = chatFormatSize(file.size);
+    info.append(name, size);
+    node.append(icon, info);
+  }
+  chatState.media.set(entry.id, node);
+  return node;
 }
 
 function chatCleanPoll(poll) {
@@ -179,6 +245,8 @@ function chatRender() {
   // Keep the reader's place: jump down only for own messages, on open, or when already at the bottom.
   const stickToBottom = chatState.forceBottom || chatNearBottom();
   const previousTop = chatList.scrollTop;
+  const resume = [];
+  for (const [id, node] of chatState.media) if (node.tagName === 'VIDEO' && !node.paused && !node.ended) resume.push(node);
   chatList.replaceChildren();
   if (!chatState.messages.length) {
     const empty = document.createElement('p');
@@ -217,8 +285,9 @@ function chatRender() {
       quote.append(quoteName, quoteText);
       row.append(quote);
     }
+    if (entry.file) row.append(chatMediaNode(entry));
     if (entry.poll) body.classList.add('chat-poll-title');
-    row.append(body);
+    if (entry.text || !entry.file) row.append(body);
     if (entry.poll) row.append(chatPollBlock(entry));
     if (entry.edited) time.prepend(`${t('edited')} · `);
     const reactions = chatReactionChips(entry);
@@ -237,6 +306,8 @@ function chatRender() {
   } else if (stickToBottom) chatScrollToBottom();
   else { chatList.scrollTop = previousTop; chatUpdateJump(); }
   chatState.forceBottom = false;
+  chatState.pinned = chatNearBottom();
+  for (const video of resume) video.play().catch(() => {});
   chatBadge.hidden = chatState.unread === 0;
   chatBadge.textContent = chatState.unread > 9 ? '9+' : String(chatState.unread);
   chatOpenButton.setAttribute('aria-label', chatState.unread > 0 ? `${t('Chat')}: ${t('{n} new', { n: chatState.unread })}` : t('Chat'));
@@ -246,7 +317,7 @@ function chatRender() {
 function chatShowPreview(entry) {
   clearTimeout(chatState.previewTimer);
   chatPreviewName.textContent = entry.name;
-  chatPreviewText.textContent = entry.text.replace(/\s+/g, ' ');
+  chatPreviewText.textContent = chatPreviewTextOf(entry).replace(/\s+/g, ' ');
   chatPreview.hidden = false;
   chatPreview.classList.remove('is-leaving');
   chatState.previewTimer = setTimeout(chatHidePreview, 5000);
@@ -298,8 +369,8 @@ function chatAdd(entry) {
   if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string' || chatState.ids.has(entry.id)) return false;
   chatState.ids.add(entry.id);
   const known = typeof participants !== 'undefined' ? participants.get(entry.from) : null;
-  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null, replyTo: chatCleanReply(entry.replyTo), edited: Number(entry.edited) || 0, reactions: entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null, poll: chatCleanPoll(entry.poll) });
-  if (chatState.messages.length > 100) chatState.ids.delete(chatState.messages.shift().id);
+  chatState.messages.push({ id: entry.id, from: entry.from, name: String(entry.name || ''), text: entry.text, at: Number(entry.at) || Date.now(), avatar: known?.avatar || null, replyTo: chatCleanReply(entry.replyTo), edited: Number(entry.edited) || 0, reactions: entry.reactions && typeof entry.reactions === 'object' ? entry.reactions : null, poll: chatCleanPoll(entry.poll), file: chatCleanFile(entry.file) });
+  if (chatState.messages.length > 100) { const old = chatState.messages.shift(); chatState.ids.delete(old.id); chatState.media.delete(old.id); }
   return true;
 }
 
@@ -342,6 +413,7 @@ function chatRemove(id) {
   if (index < 0) return;
   chatState.messages.splice(index, 1);
   chatState.ids.delete(id);
+  chatState.media.delete(id);
   chatState.unreadIds.delete(id);
   chatState.unread = chatState.unreadIds.size;
   if (chatState.selectedId === id) chatState.selectedId = '';
@@ -356,7 +428,7 @@ function chatUpdateContext() {
   const target = chatState.messages.find((item) => item.id === (chatState.editingId || chatState.replyId));
   chatContext.hidden = !target;
   if (!target) return;
-  chatContextText.textContent = chatState.editingId ? t('Editing message') : `${t('Replying to {name}', { name: target.name })}: ${target.text.replace(/\s+/g, ' ')}`;
+  chatContextText.textContent = chatState.editingId ? t('Editing message') : `${t('Replying to {name}', { name: target.name })}: ${chatPreviewTextOf(target).replace(/\s+/g, ' ')}`;
 }
 
 function chatCancelContext() {
@@ -367,8 +439,24 @@ function chatCancelContext() {
   chatUpdateContext();
 }
 
+function chatOpenLightbox(src, alt) {
+  const box = document.createElement('div');
+  box.className = 'chat-lightbox';
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt || '';
+  box.append(img);
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
+  box.addEventListener('click', close);
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(box);
+}
+
 function chatHandleListClick(event) {
   const target = event.target;
+  if (target.closest('video, .chat-file')) return;
+  if (target.dataset?.lightbox) { chatOpenLightbox(target.src, target.alt); return; }
   if (target.closest('a')) return;
   const row = target.closest('.chat-message');
   const jump = target.closest('[data-jump]');
@@ -407,6 +495,7 @@ function chatHandleListClick(event) {
 function chatReset() {
   chatState.messages = [];
   chatState.ids = new Set();
+  chatState.media.clear();
   chatState.unread = 0;
   chatState.unreadIds = new Set();
   chatState.highlight = new Set();
@@ -433,6 +522,117 @@ function chatSubmit() {
   chatInput.value = '';
   chatInput.style.height = 'auto';
   chatInput.focus();
+}
+
+// ---------- sending files: pictures are shrunk first, everything goes over HTTP, then a chat message points to it ----------
+function chatShowUpload(text, { error = false, cancelable = false } = {}) {
+  const box = document.getElementById('chat-upload');
+  if (!box) return;
+  clearTimeout(chatState.noticeTimer);
+  box.hidden = false;
+  box.classList.toggle('is-error', error);
+  document.getElementById('chat-upload-text').textContent = text;
+  document.getElementById('chat-upload-cancel').hidden = !cancelable;
+  if (error) chatState.noticeTimer = setTimeout(chatHideUpload, 4500);
+}
+
+function chatHideUpload() {
+  const box = document.getElementById('chat-upload');
+  if (box) box.hidden = true;
+}
+
+function chatUploadError(code) {
+  if (code === 'too-big') return t('File is too big (up to {mb} MB)', { mb: CHAT_FILE_MAX_MB });
+  if (code === 'storage-full') return t('Room storage is full: delete old files from the chat');
+  if (code === 'rate-limited') return t('Too many uploads, wait a minute');
+  return t('Could not upload the file');
+}
+
+async function chatPrepareFile(file) {
+  const result = { blob: file, name: file.name || 'file', type: file.type || 'application/octet-stream' };
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || typeof createImageBitmap !== 'function') return result;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, CHAT_IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size <= 1.5 * 1024 * 1024) { bitmap.close?.(); return result; }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    let blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.85));
+    if (!blob || blob.type !== 'image/webp') {
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    }
+    if (blob && (scale < 1 || blob.size < file.size)) {
+      const extension = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      return { blob, name: `${result.name.replace(/\.[^.]+$/, '')}.${extension}`, type: blob.type };
+    }
+  } catch { /* unreadable picture: send as it is */ }
+  return result;
+}
+
+function chatUploadOne(prepared, caption) {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    chatState.upload = request;
+    request.open('POST', `/api/chat-file/${encodeURIComponent(roomCode)}`);
+    request.setRequestHeader('Content-Type', prepared.type);
+    request.setRequestHeader('X-Peer-Id', localPeerId || '');
+    request.setRequestHeader('X-Client-Id', clientId || '');
+    request.setRequestHeader('X-File-Name', encodeURIComponent(prepared.name));
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) chatShowUpload(t('Uploading {name}… {n}%', { name: prepared.name, n: Math.round((event.loaded / event.total) * 100) }), { cancelable: true });
+    };
+    request.onload = () => {
+      chatState.upload = null;
+      let data = null;
+      try { data = JSON.parse(request.responseText); } catch { /* not JSON */ }
+      if (request.status === 200 && data?.id) {
+        chatState.forceBottom = true;
+        send({ type: 'chat', text: caption, file: data.id });
+        resolve(true);
+      } else { chatShowUpload(chatUploadError(data?.error), { error: true }); resolve(false); }
+    };
+    request.onerror = () => { chatState.upload = null; chatShowUpload(chatUploadError(''), { error: true }); resolve(false); };
+    request.onabort = () => { chatState.upload = null; chatHideUpload(); resolve(false); };
+    request.send(prepared.blob);
+  });
+}
+
+async function chatUploadFiles(fileList) {
+  const files = Array.from(fileList || []).slice(0, 3);
+  if (!files.length || !roomCode || !localPeerId || chatState.upload) return;
+  let caption = chatInput.value.trim().slice(0, CHAT_MAX_LENGTH_CLIENT);
+  for (const file of files) {
+    chatShowUpload(t('Uploading {name}… {n}%', { name: file.name || 'file', n: 0 }), { cancelable: true });
+    const prepared = await chatPrepareFile(file);
+    if (prepared.blob.size > CHAT_FILE_MAX_MB * 1024 * 1024) { chatShowUpload(chatUploadError('too-big'), { error: true }); return; }
+    const ok = await chatUploadOne(prepared, caption);
+    if (!ok) return;
+    if (caption) { chatInput.value = ''; chatInput.style.height = 'auto'; caption = ''; }
+  }
+  chatHideUpload();
+}
+
+function chatInitUpload() {
+  const pick = document.getElementById('chat-attach');
+  const input = document.getElementById('chat-file-input');
+  if (!pick || !input) return;
+  pick.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => { const files = Array.from(input.files || []); input.value = ''; void chatUploadFiles(files); });
+  document.getElementById('chat-upload-cancel')?.addEventListener('click', () => chatState.upload?.abort());
+  // A picture from the clipboard (Ctrl+V) goes the same way.
+  chatInput.addEventListener('paste', (event) => {
+    const files = Array.from(event.clipboardData?.files || []);
+    if (!files.length) return;
+    event.preventDefault();
+    void chatUploadFiles(files);
+  });
 }
 
 // Poll creation form: question, 2-6 options, "several answers" switch.
@@ -496,7 +696,7 @@ if (chatOverlay) {
   chatJump?.addEventListener('click', chatScrollToBottom);
   chatList.addEventListener('click', chatHandleListClick);
   chatContextCancel?.addEventListener('click', chatCancelContext);
-  chatList.addEventListener('scroll', () => { if (chatState.below && chatNearBottom()) { chatState.below = 0; chatUpdateJump(); } }, { passive: true });
+  chatList.addEventListener('scroll', () => { chatState.pinned = chatNearBottom(); if (chatState.below && chatNearBottom()) { chatState.below = 0; chatUpdateJump(); } }, { passive: true });
   chatInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); chatSubmit(); }
   });
@@ -512,5 +712,6 @@ if (chatOverlay) {
   const callScreen = document.getElementById('call-screen');
   if (callScreen) new MutationObserver(() => { if (callScreen.hidden) chatReset(); }).observe(callScreen, { attributes: true, attributeFilter: ['hidden'] });
   chatInitPollForm();
+  chatInitUpload();
   chatRender();
 }
