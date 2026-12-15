@@ -50,6 +50,9 @@ const BOARD_MAX_ROOM_POINTS = 60000;
 const BOARD_MAX_STROKE_POINTS = 2500;
 const BOARD_MAX_CHUNK_POINTS = 80;
 const BOARD_ACTIVITY_QUIET_MS = 90 * 1000;
+const BOARD_MAX_OBJECTS = 60;
+const BOARD_MAX_ROOM_OBJECTS = 300;
+const BOARD_OBJECT_KINDS = new Set(['rect', 'ellipse', 'text', 'sticker']);
 const CHAT_MAX_LENGTH = 500;
 const CHAT_RATE_WINDOW_MS = 10000;
 const CHAT_RATE_MAX = 6;
@@ -476,7 +479,7 @@ server.on('upgrade', (req, socket, head) => {
 
 // ---------- whiteboard ----------
 function boardOf(room) {
-  if (!room.board) room.board = { slides: [{ id: randomUUID().slice(0, 8), owner: null, strokes: [] }], points: 0 };
+  if (!room.board) room.board = { slides: [{ id: randomUUID().slice(0, 8), owner: null, strokes: [], objects: [] }], points: 0, presenter: null };
   return room.board;
 }
 
@@ -495,7 +498,121 @@ function boardCanManage(room, member, slide) {
 function handleBoardSync(socket) {
   const context = socketMember(socket);
   if (!context) return;
-  send(socket, { type: 'board-state', slides: boardOf(context.room).slides });
+  const board = boardOf(context.room);
+  send(socket, { type: 'board-state', slides: board.slides, present: board.presenter?.slide || null });
+}
+
+// First change after a quiet minute and a half: tell the others once, so they know someone started working on the board.
+function boardActivity(room, member) {
+  const board = boardOf(room);
+  const now = Date.now();
+  if (!board.lastAt || now - board.lastAt > BOARD_ACTIVITY_QUIET_MS) boardSend(room, { type: 'board-activity', name: member.name }, member.peerId);
+  board.lastAt = now;
+}
+
+function boardFindSlide(board, id) {
+  return typeof id === 'string' ? board.slides.find((item) => item.id === id) : null;
+}
+
+// Objects (shapes, text, stickers) use the same 0..1 coordinates as strokes. Everything is clamped here, never trusted.
+function boardCleanObject(raw, base) {
+  const kind = base ? base.kind : raw.kind;
+  if (!BOARD_OBJECT_KINDS.has(kind)) return null;
+  const num = (value, min, max, fallback) => (Number.isFinite(Number(value)) && value !== null && value !== '' ? Math.round(Math.min(max, Math.max(min, Number(value))) * 10000) / 10000 : fallback);
+  const source = { ...(base || {}), ...raw };
+  const object = { id: base ? base.id : raw.id, owner: base ? base.owner : raw.owner, kind, cx: num(source.cx, 0, 1, 0.5), cy: num(source.cy, 0, 1, 0.5), color: typeof source.color === 'string' && /^#[0-9a-f]{6}$/i.test(source.color) ? source.color.toLowerCase() : '#ffffff' };
+  if (kind === 'rect' || kind === 'ellipse') {
+    object.w = num(source.w, 0.03, 1, 0.2);
+    object.h = num(source.h, 0.03, 1, 0.14);
+  } else if (kind === 'text') {
+    const text = typeof source.text === 'string' ? source.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '';
+    if (!text) return null;
+    object.text = text;
+    object.size = num(source.size, 0.03, 0.25, 0.08);
+  } else {
+    const emoji = typeof source.emoji === 'string' ? Array.from(source.emoji.replace(/[\u0000-\u001f\u007f\s]/g, '')).slice(0, 8).join('') : '';
+    if (!emoji) return null;
+    object.emoji = emoji;
+    object.size = num(source.size, 0.05, 0.4, 0.14);
+  }
+  return object;
+}
+
+function boardObjectsTotal(board) {
+  return board.slides.reduce((sum, slide) => sum + slide.objects.length, 0);
+}
+
+function handleBoardObjectAdd(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const board = boardOf(room);
+  const slide = boardFindSlide(board, message.slide);
+  const raw = message.object;
+  if (!slide || !raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id || raw.id.length > 40) return;
+  if (slide.objects.some((item) => item.id === raw.id)) return;
+  if (slide.objects.length >= BOARD_MAX_OBJECTS || boardObjectsTotal(board) >= BOARD_MAX_ROOM_OBJECTS) return send(socket, { type: 'error', code: 'board-full', message: 'The board is full: clear a slide or remove one.' });
+  const object = boardCleanObject({ ...raw, owner: member.peerId });
+  if (!object) return;
+  slide.objects.push(object);
+  boardActivity(room, member);
+  boardSend(room, { type: 'board-object', slide: slide.id, object }, member.peerId);
+}
+
+// Move, resize, recolor or edit: only the person who made the object or the host.
+function handleBoardObjectUpdate(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const slide = boardFindSlide(boardOf(room), message.slide);
+  const current = slide && typeof message.id === 'string' ? slide.objects.find((item) => item.id === message.id) : null;
+  if (!current || !message.patch || typeof message.patch !== 'object' || (room.hostId !== member.peerId && current.owner !== member.peerId)) return;
+  const patch = {};
+  for (const key of ['cx', 'cy', 'w', 'h', 'size', 'color', 'text', 'emoji']) if (message.patch[key] !== undefined) patch[key] = message.patch[key];
+  const object = boardCleanObject(patch, current);
+  if (!object) return;
+  slide.objects[slide.objects.indexOf(current)] = object;
+  boardSend(room, { type: 'board-object', slide: slide.id, object }, member.peerId);
+}
+
+function handleBoardObjectRemove(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  const slide = boardFindSlide(boardOf(room), message.slide);
+  const index = slide && typeof message.id === 'string' ? slide.objects.findIndex((item) => item.id === message.id) : -1;
+  if (index < 0 || (room.hostId !== member.peerId && slide.objects[index].owner !== member.peerId)) return;
+  slide.objects.splice(index, 1);
+  boardSend(room, { type: 'board-object-remove', slide: slide.id, id: message.id });
+}
+
+// Presentation: the host shows one slide to everyone (it appears behind the call). Only the host starts, moves or stops it.
+function handleBoardPresent(socket, message) {
+  const context = socketMember(socket);
+  if (!context) return;
+  const { room, member } = context;
+  if (room.hostId !== member.peerId) return;
+  const board = boardOf(room);
+  if (message.on === false) return boardStopPresenting(room);
+  const slide = boardFindSlide(board, message.slide);
+  if (!slide) return;
+  board.presenter = { peerId: member.peerId, slide: slide.id };
+  boardSend(room, { type: 'board-present', slide: slide.id, by: member.peerId });
+}
+
+function boardStopPresenting(room) {
+  const board = room.board;
+  if (!board?.presenter) return;
+  board.presenter = null;
+  boardSend(room, { type: 'board-present', slide: null });
+}
+
+// The presentation ends together with the person who runs it: they left, lost the connection or are no longer the host.
+function boardCheckPresenter(room) {
+  const presenter = room.board?.presenter;
+  if (!presenter) return;
+  const member = room.members.get(presenter.peerId);
+  if (!member || !isOnline(member) || room.hostId !== presenter.peerId) boardStopPresenting(room);
 }
 
 function handleBoardStroke(socket, message) {
@@ -524,9 +641,7 @@ function handleBoardStroke(socket, message) {
   stroke.points.push(...points);
   board.points += points.length;
   // First stroke after a quiet minute and a half: tell the others once, so they know someone started drawing.
-  const now = Date.now();
-  if (!board.lastAt || now - board.lastAt > BOARD_ACTIVITY_QUIET_MS) boardSend(room, { type: 'board-activity', name: member.name }, member.peerId);
-  board.lastAt = now;
+  boardActivity(room, member);
   boardSend(room, { type: 'board-stroke', slide: slide.id, stroke: { id: stroke.id, peerId: stroke.peerId, color: stroke.color, width: stroke.width, erase: stroke.erase }, points }, member.peerId);
 }
 
@@ -556,6 +671,7 @@ function handleBoardClear(socket, message) {
   if (!slide || !boardCanManage(room, member, slide)) return;
   board.points -= boardSlidePoints(slide);
   slide.strokes = [];
+  slide.objects = [];
   boardSend(room, { type: 'board-clear', slide: slide.id });
 }
 
@@ -565,7 +681,7 @@ function handleBoardSlideAdd(socket) {
   const { room, member } = context;
   const board = boardOf(room);
   if (board.slides.length >= BOARD_MAX_SLIDES) return send(socket, { type: 'error', code: 'board-full', message: 'The board is full: clear a slide or remove one.' });
-  const slide = { id: randomUUID().slice(0, 8), owner: member.peerId, strokes: [] };
+  const slide = { id: randomUUID().slice(0, 8), owner: member.peerId, strokes: [], objects: [] };
   board.slides.push(slide);
   boardSend(room, { type: 'board-slide', slide, by: member.peerId });
 }
@@ -582,6 +698,11 @@ function handleBoardSlideRemove(socket, message) {
   const [removed] = board.slides.splice(index, 1);
   board.points -= boardSlidePoints(removed);
   boardSend(room, { type: 'board-slide-remove', id: removed.id });
+  // The slide on show was removed: the presentation moves to the neighbour.
+  if (board.presenter?.slide === removed.id) {
+    board.presenter.slide = board.slides[Math.min(index, board.slides.length - 1)].id;
+    boardSend(room, { type: 'board-present', slide: board.presenter.slide });
+  }
 }
 
 // ---------- files in chat (HTTP upload, kept in memory while the room is alive) ----------
@@ -764,6 +885,7 @@ function removeRoomMember(room, peerId, reason = 'leave', { notify = true } = {}
   }
   musicOnMemberGone(room, member, reason);
   const hostSummary = transferHostIfNeeded(room);
+  boardCheckPresenter(room);
   broadcastRoomSettings(room, hostSummary);
   if (hostSummary) {
     sendBansToHost(room);
@@ -796,6 +918,7 @@ function markDisconnected(socket) {
   socket.peerId = null;
   socket.clientId = null;
   for (const peer of onlineMembers(room)) send(peer.socket, { type: 'peer-left', peerId: member.peerId, reason: 'disconnect' });
+  boardCheckPresenter(room);
   broadcastRoomSettings(room);
   if (room.music.queue.some((item) => item.ownerKey === member.clientId)) broadcastMusic(room);
   clearTimeout(member.disconnectTimer);
@@ -850,6 +973,7 @@ function joinMessage(room, member, peers, resumed, created = false) {
     cameras: publicCameras(room),
     cameraMax: MAX_CAMERAS,
     chat: room.chat,
+    boardPresent: room.board?.presenter?.slide || null,
     ...(room.hostId === member.peerId ? { bans: publicBans(room), reports: reportCounts(room), chatMutes: chatHostMutedPeers(room) } : {})
   };
 }
@@ -1851,6 +1975,10 @@ wss.on('connection', (socket) => {
     if (message.type === 'board-clear') return handleBoardClear(socket, message);
     if (message.type === 'board-slide-add') return handleBoardSlideAdd(socket);
     if (message.type === 'board-slide-remove') return handleBoardSlideRemove(socket, message);
+    if (message.type === 'board-object-add') return handleBoardObjectAdd(socket, message);
+    if (message.type === 'board-object-update') return handleBoardObjectUpdate(socket, message);
+    if (message.type === 'board-object-remove') return handleBoardObjectRemove(socket, message);
+    if (message.type === 'board-present') return handleBoardPresent(socket, message);
     if (message.type === 'chat-poll') return handleChatPoll(socket, message);
     if (message.type === 'chat-vote') return handleChatVote(socket, message);
     if (message.type === 'music-add') return handleMusicAdd(socket, message);

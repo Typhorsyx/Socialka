@@ -104,3 +104,130 @@ test('whiteboard: sync, strokes, undo, clear, slides, permissions', async () => 
     server.kill();
   }
 });
+
+
+test('whiteboard objects: add, clamp, move, permissions, remove, clear', async () => {
+  const port = 4200 + Math.floor(Math.random() * 100);
+  const server = await startServer(port);
+  const sockets = [];
+  try {
+    const host = client(port); sockets.push(host); await host.opened;
+    host.send({ type: 'create-room', name: 'Host', roomName: 'T', maxParticipants: 8, defaultMode: 'voice', clientId: 'c-host' });
+    const created = await host.next('created');
+    const bob = client(port); sockets.push(bob); await bob.opened;
+    bob.send({ type: 'join', roomCode: created.roomCode, name: 'Bob', clientId: 'c-bob' });
+    await bob.next('joined');
+    bob.send({ type: 'board-sync' });
+    const slideId = (await bob.next('board-state')).slides[0].id;
+
+    // Bob adds a shape: values are clamped, the owner is set by the server, the author does not get an echo
+    bob.send({ type: 'board-object-add', slide: slideId, object: { id: 'o1', kind: 'rect', cx: 3, cy: -1, w: 9, h: 0, color: 'red', owner: 'someone-else' } });
+    const added = await host.next('board-object');
+    assert.equal(added.object.kind, 'rect');
+    assert.equal(added.object.cx, 1);
+    assert.equal(added.object.cy, 0);
+    assert.equal(added.object.w, 1);
+    assert.equal(added.object.h, 0.03);
+    assert.equal(added.object.color, '#ffffff');
+    assert.notEqual(added.object.owner, 'someone-else');
+    assert.equal((await host.next('board-activity')).name, 'Bob');
+
+    // bad objects are ignored, text and stickers are cleaned
+    bob.send({ type: 'board-object-add', slide: slideId, object: { id: 'bad1', kind: 'triangle', cx: 0.5, cy: 0.5 } });
+    bob.send({ type: 'board-object-add', slide: slideId, object: { id: 'bad2', kind: 'text', cx: 0.5, cy: 0.5, text: '   ' } });
+    bob.send({ type: 'board-object-add', slide: slideId, object: { id: 'o2', kind: 'text', cx: 0.5, cy: 0.5, text: `  hi\n${'x'.repeat(200)}`, size: 5, color: '#FF0000' } });
+    const text = await host.next('board-object');
+    assert.equal(text.object.id, 'o2');
+    assert.equal(text.object.text.length, 80);
+    assert.equal(text.object.size, 0.25);
+    assert.equal(text.object.color, '#ff0000');
+    bob.send({ type: 'board-object-add', slide: slideId, object: { id: 'o3', kind: 'sticker', cx: 0.2, cy: 0.2, emoji: '🎉' } });
+    assert.equal((await host.next('board-object')).object.emoji, '🎉');
+
+    // move: only the fields in the patch change; the host may move anything; kind and owner cannot be changed
+    bob.send({ type: 'board-object-update', slide: slideId, id: 'o1', patch: { cx: 0.4, kind: 'text', owner: 'x' } });
+    const moved = await host.next('board-object', (m) => m.object.id === 'o1');
+    assert.equal(moved.object.cx, 0.4);
+    assert.equal(moved.object.kind, 'rect');
+    host.send({ type: 'board-object-update', slide: slideId, id: 'o1', patch: { cy: 0.7 } });
+    assert.equal((await bob.next('board-object')).object.cy, 0.7);
+
+    // a late joiner sees the objects with the slide
+    host.send({ type: 'board-sync' });
+    assert.deepEqual((await host.next('board-state')).slides[0].objects.map((item) => item.id), ['o1', 'o2', 'o3']);
+
+    // somebody else's object cannot be changed or removed by a non-owner who is not the host
+    const carl = client(port); sockets.push(carl); await carl.opened;
+    carl.send({ type: 'join', roomCode: created.roomCode, name: 'Carl', clientId: 'c-carl' });
+    await carl.next('joined');
+    carl.send({ type: 'board-object-update', slide: slideId, id: 'o1', patch: { cx: 0.9 } });
+    carl.send({ type: 'board-object-remove', slide: slideId, id: 'o1' });
+    host.send({ type: 'board-sync' });
+    const unchanged = (await host.next('board-state')).slides[0].objects.find((item) => item.id === 'o1');
+    assert.equal(unchanged.cx, 0.4);
+
+    // the owner removes; everyone gets it. Clear wipes the remaining objects.
+    bob.send({ type: 'board-object-remove', slide: slideId, id: 'o1' });
+    assert.equal((await host.next('board-object-remove')).id, 'o1');
+    host.send({ type: 'board-clear', slide: slideId });
+    await bob.next('board-clear');
+    host.send({ type: 'board-sync' });
+    assert.equal((await host.next('board-state')).slides[0].objects.length, 0);
+
+    // limit per slide
+    for (let index = 0; index < 70; index += 1) host.send({ type: 'board-object-add', slide: slideId, object: { id: `m${index}`, kind: 'sticker', cx: 0.5, cy: 0.5, emoji: '⭐' } });
+    assert.equal((await host.next('error', (m) => m.code === 'board-full')).code, 'board-full');
+  } finally {
+    for (const socket of sockets) socket.ws.close();
+    server.kill();
+  }
+});
+
+test('whiteboard presentation: only the host, follows slides, ends with the host', async () => {
+  const port = 4300 + Math.floor(Math.random() * 100);
+  const server = await startServer(port);
+  const sockets = [];
+  try {
+    const host = client(port); sockets.push(host); await host.opened;
+    host.send({ type: 'create-room', name: 'Host', roomName: 'T', maxParticipants: 8, defaultMode: 'voice', clientId: 'c-host' });
+    const created = await host.next('created');
+    const bob = client(port); sockets.push(bob); await bob.opened;
+    bob.send({ type: 'join', roomCode: created.roomCode, name: 'Bob', clientId: 'c-bob' });
+    assert.equal((await bob.next('joined')).boardPresent, null);
+    host.send({ type: 'board-sync' });
+    const first = (await host.next('board-state')).slides[0].id;
+
+    // a guest cannot start it
+    bob.send({ type: 'board-present', on: true, slide: first });
+    host.send({ type: 'board-present', on: true, slide: 'nope' });
+    host.send({ type: 'board-present', on: true, slide: first });
+    const started = await bob.next('board-present');
+    assert.equal(started.slide, first);
+
+    // a person who joins later is told what is on show, and the state of the board says it too
+    const carl = client(port); sockets.push(carl); await carl.opened;
+    carl.send({ type: 'join', roomCode: created.roomCode, name: 'Carl', clientId: 'c-carl' });
+    assert.equal((await carl.next('joined')).boardPresent, first);
+    carl.send({ type: 'board-sync' });
+    assert.equal((await carl.next('board-state')).present, first);
+
+    // the host moves to another slide; removing the slide on show moves the presentation to the neighbour
+    host.send({ type: 'board-slide-add' });
+    const second = (await bob.next('board-slide')).slide.id;
+    host.send({ type: 'board-present', on: true, slide: second });
+    assert.equal((await bob.next('board-present', (m) => m.slide === second)).slide, second);
+    host.send({ type: 'board-slide-remove', slide: second });
+    assert.equal((await bob.next('board-present', (m) => m.slide === first)).slide, first);
+
+    // stopping, then the presentation ends when the host leaves
+    host.send({ type: 'board-present', on: false });
+    assert.equal((await bob.next('board-present')).slide, null);
+    host.send({ type: 'board-present', on: true, slide: first });
+    await bob.next('board-present', (m) => m.slide === first);
+    host.ws.close();
+    assert.equal((await bob.next('board-present', (m) => m.slide === null)).slide, null);
+  } finally {
+    for (const socket of sockets) socket.ws.close();
+    server.kill();
+  }
+});

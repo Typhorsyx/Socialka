@@ -338,7 +338,7 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .chat-context button { flex: 0 0 30px; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 20px; }
 
 /* whiteboard */
-.board-overlay { position: fixed; z-index: 11; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(170deg, #26225a 0%, #1b1840 100%); animation: fade-in .2s ease both; }
+.board-overlay { position: fixed; z-index: 11; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(170deg, #26225a 0%, #1b1840 100%); animation: fade-in .2s ease both; }
 .board-overlay[hidden] { display: none; }
 .board-top { display: flex; align-items: center; gap: 10px; }
 .board-top h2 { margin: 0; flex: 1; font-size: 18px; }
@@ -346,9 +346,28 @@ footer { padding: 16px 0 4px; color: #85839f; text-align: center; font-size: 13p
 .board-icon { display: grid; place-items: center; width: 38px; height: 38px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--glass-strong); color: var(--text); font-size: 20px; line-height: 1; }
 .board-icon:disabled { opacity: .35; }
 .board-counter { min-width: 52px; color: var(--text-soft); font-size: 14px; font-variant-numeric: tabular-nums; text-align: center; }
-.board-area { display: grid; flex: 1; min-height: 0; place-items: center; }
-.board-stage { position: relative; width: min(100%, calc((100dvh - 170px) * 16 / 9)); aspect-ratio: 16 / 9; max-height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #14122e; }
-.board-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.board-area { display: grid; flex: 1; min-height: 160px; place-items: center; }
+.board-stage { position: relative; width: min(100%, calc((100dvh - 260px) * 16 / 9)); aspect-ratio: 16 / 9; max-height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #14122e; }
+.board-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.board-canvas[data-mode="select"] { cursor: default; }
+.board-canvas[data-mode="rect"], .board-canvas[data-mode="ellipse"], .board-canvas[data-mode="text"], .board-canvas[data-mode="sticker"] { cursor: copy; }
+.board-objects { pointer-events: none; }
+.board-text-input { position: absolute; z-index: 2; width: min(80%, 420px); min-height: 0; padding: 2px 8px; border: 1px dashed rgba(169, 155, 255, .8); border-radius: 8px; background: rgba(20, 18, 46, .75); font-weight: 700; text-align: center; transform: translate(-50%, -50%); }
+.board-text-input[hidden] { display: none; }
+.board-modes-row { margin-top: -2px; }
+.board-modes, .board-selection { display: flex; align-items: center; gap: 6px; }
+.board-selection[hidden], .board-stickers[hidden], .board-presenting[hidden] { display: none; }
+.board-mode { min-width: 40px; padding: 7px 10px; font-size: 16px; line-height: 1; }
+.board-stickers { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.board-sticker { width: 38px; height: 38px; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 12px; background: rgba(255, 255, 255, .06); font-size: 22px; line-height: 1; }
+.board-sticker.is-on { border-color: rgba(169, 155, 255, .8); background: rgba(169, 155, 255, .25); }
+.board-presenting { margin: 0; color: var(--accent); font-size: 13px; text-align: center; }
+.board-present.is-on { background: rgba(154, 233, 210, .22); border-color: rgba(154, 233, 210, .6); color: var(--accent); }
+/* the slide the host presents, behind the call */
+.call-panel { position: relative; }
+.board-bg { position: absolute; z-index: -1; left: 0; top: 50%; width: 100%; aspect-ratio: 16 / 9; height: auto; opacity: .5; pointer-events: none; transform: translateY(-50%); }
+.board-bg[hidden] { display: none; }
+.app-shell.screen-active .board-bg { display: none; }
 .board-status { position: absolute; left: 50%; bottom: 10px; max-width: 90%; margin: 0; padding: 6px 12px; border-radius: 999px; background: rgba(60, 52, 130, .95); font-size: 13px; transform: translateX(-50%); }
 .board-status[hidden] { display: none; }
 .board-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }

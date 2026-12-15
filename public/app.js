@@ -2055,6 +2055,7 @@ async function handleSignal(message) {
     const isReconnect = localPeerId !== null;
     roomCode = message.roomCode || roomCode;
     roomSettings = message.settings || roomSettings;
+    if (typeof boardReceive === 'function') boardReceive({ type: 'board-present', slide: message.boardPresent || null, by: null, quiet: true });
     roomBans = Array.isArray(message.bans) ? message.bans : [];
     roomReports = message.reports && typeof message.reports === 'object' ? message.reports : {};
     roomChatMutes = new Set(Array.isArray(message.chatMutes) ? message.chatMutes : []);

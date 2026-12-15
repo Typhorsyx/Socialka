@@ -114,6 +114,7 @@
     </section>
 
     <section id="call-screen" class="panel call-panel" aria-labelledby="call-title" hidden>
+      <canvas id="board-bg" class="board-bg" aria-hidden="true" hidden></canvas>
       <h1 id="call-title" class="visually-hidden" data-i18n>In the call</h1>
       <section id="screen-stage" class="screen-stage" hidden aria-label="Shared screens" data-i18n-attr="aria-label">
         <div id="screen-tiles" class="screen-tiles"></div>
@@ -263,7 +264,24 @@
         </div>
         <button id="board-close" class="settings-close" type="button" aria-label="Close" data-i18n-attr="aria-label">×</button>
       </div>
-      <div class="board-area"><div id="board-stage" class="board-stage"><canvas id="board-canvas" class="board-canvas"></canvas><p id="board-status" class="board-status" role="status" hidden></p></div></div>
+      <p id="board-presenting" class="board-presenting" role="status" hidden data-i18n>Presentation: everyone sees the host's slide</p>
+      <div class="board-area"><div id="board-stage" class="board-stage"><canvas id="board-objects" class="board-canvas board-objects"></canvas><canvas id="board-canvas" class="board-canvas"></canvas><input id="board-text-input" class="board-text-input" type="text" maxlength="80" autocomplete="off" placeholder="Type text" aria-label="Type text" data-i18n-attr="placeholder,aria-label" hidden><p id="board-status" class="board-status" role="status" hidden></p></div></div>
+      <div class="board-tools board-modes-row">
+        <div id="board-modes" class="board-modes">
+          <button class="board-tool board-mode" type="button" data-mode="draw" aria-label="Draw" title="Draw" data-i18n-attr="aria-label,title">✎</button>
+          <button class="board-tool board-mode" type="button" data-mode="select" aria-label="Select and move" title="Select and move" data-i18n-attr="aria-label,title">↖</button>
+          <button class="board-tool board-mode" type="button" data-mode="rect" aria-label="Rectangle" title="Rectangle" data-i18n-attr="aria-label,title">▭</button>
+          <button class="board-tool board-mode" type="button" data-mode="ellipse" aria-label="Ellipse" title="Ellipse" data-i18n-attr="aria-label,title">◯</button>
+          <button class="board-tool board-mode" type="button" data-mode="text" aria-label="Text" title="Text" data-i18n-attr="aria-label,title">T</button>
+          <button class="board-tool board-mode" type="button" data-mode="sticker" aria-label="Sticker" title="Sticker" data-i18n-attr="aria-label,title">☺</button>
+        </div>
+        <button id="board-present" class="board-tool board-present" type="button" hidden data-i18n>Present</button>
+        <div id="board-selection" class="board-selection" hidden>
+          <button id="board-edit" class="board-tool" type="button" hidden data-i18n>Edit text</button>
+          <button id="board-remove" class="board-tool is-armed" type="button" data-i18n>Delete</button>
+        </div>
+      </div>
+      <div id="board-stickers" class="board-stickers" hidden></div>
       <div class="board-tools">
         <div id="board-colors" class="board-colors"></div>
         <div id="board-widths" class="board-widths"></div>
