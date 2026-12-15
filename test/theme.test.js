@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls } = require('../public/theme.js');
+const { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls, themeIconHrefs } = require('../public/theme.js');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', 'public', name), 'utf8');
 const css = read('style.css');
@@ -21,7 +21,12 @@ function fakeDoc() {
   return {
     meta, buttons, attrs,
     documentElement: { setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; } },
-    querySelector: () => meta,
+    links: { icon: { href: '' }, apple: { href: '' } },
+    querySelector(selector) {
+      if (selector.includes('rel="icon"')) return { setAttribute: (k, v) => { this.links.icon.href = v; } };
+      if (selector.includes('apple-touch-icon')) return { setAttribute: (k, v) => { this.links.apple.href = v; } };
+      return meta;
+    },
     querySelectorAll: () => buttons
   };
 }
@@ -84,4 +89,28 @@ test('страница: theme.js в head до app.js, кнопка на кажд
   assert.ok(!/<script src="\/theme\.js"[^>]*defer/.test(html), 'theme.js должен грузиться без defer');
   for (const name of THEMES) assert.ok(html.includes(`data-theme-option="${name}"`), `нет кнопки ${name}`);
   for (const key of ['Style', 'Classic', 'Sunset', 'Mint']) assert.ok(i18n.includes(`'${key}':`), `нет перевода ${key}`);
+});
+
+test('иконка вкладки и iOS меняется вместе со стилем, файлы существуют', () => {
+  assert.deepStrictEqual(themeIconHrefs('classic'), { favicon: '/icons/favicon-32.png', apple: '/icons/apple-touch-icon.png' });
+  assert.deepStrictEqual(themeIconHrefs('sunset'), { favicon: '/icons/favicon-32-sunset.png', apple: '/icons/apple-touch-icon-sunset.png' });
+  assert.deepStrictEqual(themeIconHrefs('нет такой'), themeIconHrefs('classic'));
+  const doc = fakeDoc();
+  applyTheme('mint', doc);
+  assert.strictEqual(doc.links.icon.href, '/icons/favicon-32-mint.png');
+  assert.strictEqual(doc.links.apple.href, '/icons/apple-touch-icon-mint.png');
+  for (const name of THEMES) {
+    const { favicon, apple } = themeIconHrefs(name);
+    for (const href of [favicon, apple]) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', href)), `нет файла ${href}`);
+  }
+});
+
+test('PNG-иконки: нужные размеры у каждой', () => {
+  const size = (file) => { const b = fs.readFileSync(path.join(__dirname, '..', 'public', 'icons', file)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+  assert.deepStrictEqual(size('icon-192.png'), [192, 192]);
+  assert.deepStrictEqual(size('icon-512.png'), [512, 512]);
+  assert.deepStrictEqual(size('icon-maskable-512.png'), [512, 512]);
+  assert.deepStrictEqual(size('apple-touch-icon.png'), [180, 180]);
+  for (const name of ['sunset', 'mint']) assert.deepStrictEqual(size(`icon-${name}-512.png`), [512, 512]);
+  for (const name of THEMES) assert.deepStrictEqual(size(name === 'classic' ? 'favicon-32.png' : `favicon-32-${name}.png`), [32, 32]);
 });

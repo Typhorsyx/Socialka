@@ -18,6 +18,12 @@ function themeFromStorage(read) {
   try { return normalizeTheme(read(THEME_STORAGE_KEY)); } catch { return THEME_DEFAULT; }
 }
 
+// Иконка вкладки и иконка «на экран Домой» (iOS) по стилю. У классики файлы без суффикса.
+function themeIconHrefs(theme) {
+  const suffix = normalizeTheme(theme) === THEME_DEFAULT ? '' : `-${normalizeTheme(theme)}`;
+  return { favicon: `/icons/favicon-32${suffix}.png`, apple: `/icons/apple-touch-icon${suffix}.png` };
+}
+
 function applyTheme(theme, doc) {
   const name = normalizeTheme(theme);
   const root = doc.documentElement;
@@ -25,6 +31,9 @@ function applyTheme(theme, doc) {
   else root.setAttribute('data-theme', name);
   const meta = doc.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_BAR_COLORS[name]);
+  const hrefs = themeIconHrefs(name);
+  doc.querySelector('link[rel="icon"]')?.setAttribute('href', hrefs.favicon);
+  doc.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', hrefs.apple);
   return name;
 }
 
@@ -45,15 +54,17 @@ if (typeof document !== 'undefined') {
     currentTheme = applyTheme(theme, document);
     try { localStorage.setItem(THEME_STORAGE_KEY, currentTheme); } catch { /* Storage is optional. */ }
     syncThemeControls(document, currentTheme);
+    window.socialkaDesktop?.setTheme?.(currentTheme);
     window.dispatchEvent(new CustomEvent('socialka-theme', { detail: currentTheme }));
   };
 
   document.addEventListener('DOMContentLoaded', () => {
     syncThemeControls(document, currentTheme);
+    window.socialkaDesktop?.setTheme?.(currentTheme);
     for (const button of document.querySelectorAll('[data-theme-option]')) {
       button.addEventListener('click', () => setTheme(button.dataset.themeOption));
     }
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls };
+if (typeof module !== 'undefined') module.exports = { THEMES, THEME_DEFAULT, THEME_STORAGE_KEY, THEME_BAR_COLORS, normalizeTheme, themeFromStorage, applyTheme, syncThemeControls, themeIconHrefs };

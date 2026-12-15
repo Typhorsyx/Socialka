@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('socialkaDesktop', {
   platform: process.platform,
   getInfo: () => ipcRenderer.invoke('socialka:get-info'),
   retry: () => ipcRenderer.send('socialka:retry'),
+  setTheme: (theme) => ipcRenderer.send('socialka:theme', String(theme || '')),
   onWakeStatus: (callback) => { ipcRenderer.on('socialka:wake-status', (event, status) => callback(status)); },
   setState: (state) => ipcRenderer.send('socialka:state', { inCall: state?.inCall === true, muted: state?.muted === true }),
   googleSignIn: (lang) => ipcRenderer.invoke('socialka:google-sign-in', String(lang || '')),

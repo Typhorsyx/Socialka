@@ -19,7 +19,8 @@ const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-sanitiz
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const ICON_PATH = path.join(__dirname, 'tray.ico');
-const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch: false, trayHintShown: false, muteHotkey: HOTKEY_DEFAULT_MUTE };
+const { normalizeTheme, themeIconPath } = require('./theme-icon');
+const DEFAULT_SETTINGS = { closeToTray: true, startMinimized: false, autoLaunch: false, trayHintShown: false, muteHotkey: HOTKEY_DEFAULT_MUTE, theme: 'classic' };
 
 const TEXTS = {
   uk: { open: 'Відкрити Socialka', mute: 'Вимкнути мікрофон', unmute: 'Увімкнути мікрофон', closeToTray: 'Закриття вікна згортає в трей', startMinimized: 'Запускати згорнутим у трей', autoLaunch: 'Запускати разом з Windows', quit: 'Вийти', micOff: 'Мікрофон вимкнено', micOn: 'Мікрофон увімкнено', hint: 'Socialka працює в треї. Вийти можна через меню іконки.' },
@@ -50,6 +51,7 @@ function loadSettings() {
       if (typeof DEFAULT_SETTINGS[key] === 'boolean' && typeof saved[key] === 'boolean') settings[key] = saved[key];
     }
     if (hotkeyIsValidAccelerator(saved.muteHotkey)) settings.muteHotkey = saved.muteHotkey;
+    settings.theme = normalizeTheme(saved.theme);
   } catch (error) { /* первого файла может не быть */ }
 }
 
@@ -110,8 +112,20 @@ function refreshTray() {
   tray.setToolTip(callState.inCall && callState.muted ? `Socialka — ${text().micOff}` : 'Socialka');
 }
 
+// Иконка окна и трея по выбранному стилю. Если файла нет, остаётся прежняя.
+function currentIconPath() {
+  const file = themeIconPath(settings.theme, __dirname);
+  return fs.existsSync(file) ? file : ICON_PATH;
+}
+
+function applyThemeIcon() {
+  const file = currentIconPath();
+  try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIcon(file); } catch (error) { console.warn(`window icon not changed: ${error.message}`); }
+  try { if (tray) tray.setImage(file); } catch (error) { console.warn(`tray icon not changed: ${error.message}`); }
+}
+
 function setupTray() {
-  tray = new Tray(ICON_PATH);
+  tray = new Tray(currentIconPath());
   tray.on('click', showWindow);
   refreshTray();
 }
@@ -281,7 +295,7 @@ function createWindow() {
     show: false,
     title: 'Socialka',
     backgroundColor: '#17143a',
-    icon: ICON_PATH,
+    icon: currentIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -356,6 +370,15 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   ipcMain.on('socialka:retry', () => { void startLoad(); });
+  // Клиент сообщает выбранный стиль: меняем иконку окна и трея и запоминаем, чтобы при следующем запуске она была уже нужной.
+  ipcMain.on('socialka:theme', (event, theme) => {
+    if (!isAppUrl(event.senderFrame?.url || '')) return;
+    const next = normalizeTheme(theme);
+    if (next === settings.theme) return;
+    settings.theme = next;
+    saveSettings();
+    applyThemeIcon();
+  });
   // Клиент сообщает, идёт ли звонок и выключен ли микрофон (для меню трея и уведомления от горячей клавиши).
   ipcMain.on('socialka:state', (event, state) => {
     if (!isAppUrl(event.senderFrame?.url || '') || !state || typeof state !== 'object') return;
