@@ -93,7 +93,12 @@ public class CallService extends Service {
         try {
             WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
             if (wifiManager != null) {
-                wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Socialka:CallServiceWifi");
+                // HIGH_PERF keeps the Wi-Fi radio at full power for the whole call (a big battery drain). On Android 10+ the
+                // low-latency mode does the same only while the app is on screen and lets the radio sleep otherwise.
+                int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wifiManager.createWifiLock(wifiMode, "Socialka:CallServiceWifi");
                 wifiLock.setReferenceCounted(false);
                 if (!wifiLock.isHeld()) wifiLock.acquire();
             }

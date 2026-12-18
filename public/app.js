@@ -977,7 +977,7 @@ function startSpeakingMonitor() {
       } else state.lastLoudAt = 0;
       updateParticipantCountAndSpeaking(participantId, speaking);
     }
-  }, 100);
+  }, 150);
 }
 
 function clearParticipants() {
@@ -1278,23 +1278,36 @@ function mungeOpusSdp(sdp) {
   const starts = [];
   lines.forEach((line, index) => { if (line.startsWith('m=')) starts.push(index); });
   const result = lines.slice(0, starts[0] ?? lines.length);
+  let audioLineIndex = 0;
   starts.forEach((startIndex, position) => {
     const section = lines.slice(startIndex, starts[position + 1] ?? lines.length);
-    if (section[0].startsWith('m=audio')) result.push(...mungeOpusSection(section));
+    if (section[0].startsWith('m=audio')) {
+      // The first audio m-line is the microphone; later ones are music and screen sound (they must never be cut by DTX).
+      result.push(...mungeOpusSection(section, { dtx: audioLineIndex === 0 && voiceDtxWanted() }));
+      audioLineIndex += 1;
+    }
     else if (section[0].startsWith('m=video')) result.push(...mungeVideoSection(section, { startKbps: 1000 }));
     else result.push(...section);
   });
   return result.join('\r\n');
 }
 
-function mungeOpusSection(lines) {
+// Opus DTX: while a person is silent or muted, almost no packets are sent (instead of 50 per second per listener).
+// It is the biggest saver of CPU, radio and battery in a room where most people are quiet most of the time.
+// Only in Voice mode; set localStorage 'socialka-dtx' to '0' to switch it off.
+function voiceDtxWanted() {
+  try { if (localStorage.getItem('socialka-dtx') === '0') return false; } catch { /* Storage is optional. */ }
+  return selectedMode === 'voice';
+}
+
+function mungeOpusSection(lines, { dtx = false } = {}) {
   // Change only the requested Opus fmtp keys within one audio m-line.
   lines = lines.slice();
   const opus = lines.find((line) => /^a=rtpmap:\d+ opus\/48000(?:\/\d+)?$/i.test(line));
   if (!opus) return lines;
   const payload = opus.match(/^a=rtpmap:(\d+)/i)[1];
   const fmtpIndex = lines.findIndex((line) => line.startsWith(`a=fmtp:${payload} `) || line === `a=fmtp:${payload}`);
-  const values = { useinbandfec: '1', usedtx: '0', stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000' };
+  const values = { useinbandfec: '1', usedtx: dtx ? '1' : '0', stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '128000' };
   if (fmtpIndex < 0) {
     const opusIndex = lines.indexOf(opus);
     lines.splice(opusIndex + 1, 0, `a=fmtp:${payload} ${Object.entries(values).map(([key, value]) => `${key}=${value}`).join(';')}`);
@@ -1739,7 +1752,7 @@ function startPeerDiagnostics() {
   diagnosticStatsTimer = setInterval(() => {
     if (document.hidden) return;
     for (const [peerId, connection] of peerConnections) void logPeerStats(peerId, connection);
-  }, 10000);
+  }, 30000);
 }
 
 function getNegotiatedOpusFmtp(connection) {
@@ -1756,7 +1769,7 @@ function getNegotiatedOpusFmtp(connection) {
 }
 
 async function updateDropoutDiagnostics() {
-  if (document.hidden) return;
+  if (document.hidden || audioSettings.hidden) return; // getStats on every peer is costly: only while the settings panel is open
   const inboundRows = [];
   const peerRows = [];
   for (const [peerId, connection] of peerConnections) {
@@ -2385,7 +2398,7 @@ function openSocket() {
 }
 
 async function updateAudioStats() {
-  if (document.hidden) return; // the statistics are only shown on screen
+  if (document.hidden || audioSettings.hidden) return; // the statistics are only shown in the open settings panel
   const codecNames = [];
   const channelCounts = [];
   const roundTrips = [];

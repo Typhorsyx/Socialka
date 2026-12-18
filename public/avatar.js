@@ -11,13 +11,21 @@
   const MAX_INPUT_BYTES = 20 * 1024 * 1024;
   const MAX_GIF_BYTES = 8 * 1024 * 1024; // сервер принимает гифки до 8 МБ
   const reducedMotion = () => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+  // Animated avatars of several people repaint all the time and heat up a phone: on touch devices the still frame is used,
+  // unless the person turned the animation on (localStorage 'socialka-animated-avatars' = '1').
+  const touchDevice = () => { try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; } };
+  const stillOnly = () => {
+    if (reducedMotion()) return true;
+    if (!touchDevice()) return false;
+    try { return localStorage.getItem('socialka-animated-avatars') !== '1'; } catch { return true; }
+  };
   const loaded = new Set(); // адреса, которые уже загружались: при перерисовке списка фото появляется сразу, без мигания буквы
 
-  const url = (uid, version) => `/api/account/avatar/${encodeURIComponent(uid)}?v=${encodeURIComponent(version)}${reducedMotion() ? '&s=1' : ''}`;
+  const url = (uid, version) => `/api/account/avatar/${encodeURIComponent(uid)}?v=${encodeURIComponent(version)}${stillOnly() ? '&s=1' : ''}`;
   const letterOf = (name) => (Array.from(String(name || '').trim())[0] || '?').toUpperCase();
 
   // Адрес аватарки участника комнаты: сервер знает, чья она, по коду комнаты и peerId (uid другим не показывается).
-  const roomUrl = (code, peerId, version) => `/api/room-avatar/${encodeURIComponent(code)}/${encodeURIComponent(peerId)}?v=${encodeURIComponent(version)}${reducedMotion() ? '&s=1' : ''}`;
+  const roomUrl = (code, peerId, version) => `/api/room-avatar/${encodeURIComponent(code)}/${encodeURIComponent(peerId)}?v=${encodeURIComponent(version)}${stillOnly() ? '&s=1' : ''}`;
 
   // Показывает в node фото (если есть версия) или букву. Пока фото грузится или если оно не загрузилось, остаётся буква.
   function fill(node, { uid, version, name }) {

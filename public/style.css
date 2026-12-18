@@ -49,12 +49,18 @@ body {
   background: linear-gradient(160deg, var(--bg-1) 0%, var(--bg-2) 45%, var(--bg-3) 100%) fixed;
 }
 .bg-glow { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.bg-glow span { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(70px); opacity: .5; }
-.bg-glow span:nth-child(1) { top: -22vmax; left: -18vmax; background: radial-gradient(circle, var(--glow-1) 0%, transparent 65%); animation: drift-a 26s ease-in-out infinite alternate; }
-.bg-glow span:nth-child(2) { right: -24vmax; top: 26vh; background: radial-gradient(circle, var(--glow-2) 0%, transparent 65%); opacity: .38; animation: drift-b 32s ease-in-out infinite alternate; }
-.bg-glow span:nth-child(3) { bottom: -28vmax; left: 8vw; background: radial-gradient(circle, var(--glow-3) 0%, transparent 65%); opacity: .26; animation: drift-a 38s ease-in-out infinite alternate-reverse; }
+.bg-glow span { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; opacity: .5; } /* the gradient is already soft: no blur filter (it is very heavy for the GPU) */
+.bg-glow span:nth-child(1) { top: -22vmax; left: -18vmax; background: radial-gradient(circle, var(--glow-1) 0%, transparent 65%); }
+.bg-glow span:nth-child(2) { right: -24vmax; top: 26vh; background: radial-gradient(circle, var(--glow-2) 0%, transparent 65%); opacity: .38; }
+.bg-glow span:nth-child(3) { bottom: -28vmax; left: 8vw; background: radial-gradient(circle, var(--glow-3) 0%, transparent 65%); opacity: .26; }
 @keyframes drift-a { to { transform: translate(6vmax, 5vmax) scale(1.08); } }
 @keyframes drift-b { to { transform: translate(-7vmax, -4vmax) scale(1.12); } }
+/* The background drifts only on computers with a mouse. On phones it stays still: a 60 fps animation under the whole call is what heats them. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .bg-glow span:nth-child(1) { animation: drift-a 26s ease-in-out infinite alternate; will-change: transform; }
+  .bg-glow span:nth-child(2) { animation: drift-b 32s ease-in-out infinite alternate; will-change: transform; }
+  .bg-glow span:nth-child(3) { animation: drift-a 38s ease-in-out infinite alternate-reverse; will-change: transform; }
+}
 @media (prefers-reduced-motion: reduce) { .bg-glow span { animation: none; } * { scroll-behavior: auto !important; } }
 
 .app-shell {
@@ -79,6 +85,8 @@ body {
   background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04)); box-shadow: 0 20px 70px rgba(8, 6, 30, .45);
   -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
+/* No live blur of what is behind the card on phones: it is recalculated whenever anything under it changes. */
+@media (pointer: coarse) { .panel { -webkit-backdrop-filter: none; backdrop-filter: none; background: linear-gradient(160deg, rgba(var(--surface-rgb), .92), rgba(var(--surface-rgb), .86)); } }
 .eyebrow { margin: 0 0 10px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
 h1 { margin: 0; font-size: clamp(30px, 8vw, 40px); font-weight: 780; letter-spacing: -.04em; line-height: 1.1; }
 .intro { margin: 10px 0 26px; color: var(--muted); font-size: 15px; line-height: 1.5; }
